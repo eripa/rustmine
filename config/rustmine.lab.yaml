@@ -14,6 +14,10 @@ docker:
   interval: "2s"
   network: minecraft
   port: 7551
+  # Reach each world through its published 2755x/udp port on loopback: a
+  # container runtime that proxies container addresses (OrbStack on macOS) drops
+  # the fragmented ~1.8 KB signaling offer, its port forwarding does not.
+  published_ports: true
   name_label: rustmine.name
   port_label: rustmine.port
 

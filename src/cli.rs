@@ -36,4 +36,10 @@ pub enum Command {
     },
     /// Reconcile providers once and print the resulting backends.
     ShowBackends,
+    /// Print a Docker socket's group id as a container sees it.
+    DockerSocketGid {
+        /// Path to the Docker socket.
+        #[arg(default_value = "/var/run/docker.sock")]
+        path: PathBuf,
+    },
 }

@@ -1,6 +1,6 @@
 //! Binary entry point.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use rustmine::app::App;
 use rustmine::cli::{Cli, Command};
@@ -32,6 +32,12 @@ fn main() -> Result<()> {
             for spec in backends {
                 println!("{}\t{}\t{}", spec.provider, spec.name, spec.address);
             }
+            Ok(())
+        }
+        Command::DockerSocketGid { path } => {
+            let gid = rustmine::backend::docker::socket_gid(&path)
+                .with_context(|| format!("cannot read the group of {}", path.display()))?;
+            println!("{gid}");
             Ok(())
         }
     }

@@ -111,6 +111,8 @@ in
         labels = [ "rustmine.enable=true" ];
         interval = "2s";
         port = 7551;
+        # Published ports are for runtimes that proxy container addresses (a VM
+        # on macOS). Linux routes them directly, so the defaults stay.
       };
 
       static = [ ];

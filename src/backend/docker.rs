@@ -7,6 +7,9 @@ use bollard::Docker;
 use bollard::models::{ContainerInspectResponse, EndpointSettings};
 use bollard::query_parameters::ListContainersOptions;
 use std::collections::{HashMap, HashSet};
+use std::net::Ipv4Addr;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 
 /// Reconciles containers carrying an enable label into backends.
 pub struct DockerProvider {
@@ -38,7 +41,8 @@ impl BackendProvider for DockerProvider {
         let containers = self
             .docker
             .list_containers(Some(ListContainersOptions::default()))
-            .await?;
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}; {}", socket_diagnosis(&self.cfg.socket)))?;
 
         let mut specs = Vec::new();
         let mut seen = HashSet::new();
@@ -72,6 +76,63 @@ impl BackendProvider for DockerProvider {
         self.last_good.retain(|id, _| seen.contains(id));
 
         Ok(specs)
+    }
+}
+
+/// Group id of a Docker socket, as this process sees it.
+///
+/// Docker Desktop on macOS serves the socket through its VM, so the group that
+/// matters is the one reported inside a container, not the one on the host.
+pub fn socket_gid(socket: &Path) -> std::io::Result<u32> {
+    Ok(std::fs::metadata(socket)?.gid())
+}
+
+/// Explain a failed API call in terms of the socket itself.
+///
+/// bollard's hyper client reports every connection problem as
+/// `client error (Connect)` and drops the underlying [`std::io::Error`], so the
+/// one thing the operator needs — permission denied, or a socket that a Docker
+/// restart replaced — never reaches the log. Probe the socket directly instead.
+pub fn socket_diagnosis(socket: &Path) -> String {
+    let Err(error) = std::os::unix::net::UnixStream::connect(socket) else {
+        return format!("docker socket {} accepts connections", socket.display());
+    };
+
+    let mut message = format!(
+        "docker socket {} not connectable: {error}",
+        socket.display()
+    );
+    if let Ok(gid) = socket_gid(socket) {
+        message.push_str(&format!("; socket group {gid}"));
+        if let Some(groups) = process_groups() {
+            message.push_str(&format!(", process groups {groups}"));
+        }
+    }
+    message.push_str("; ");
+    message.push_str(match error.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            "the router must join the socket's group (Compose: group_add with DOCKER_GID=<socket gid>)"
+        }
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+            "the socket is missing or was replaced by a Docker restart; recreate the router container with \
+             docker compose up -d --force-recreate rustmine"
+        }
+        _ => "check that Docker is running and the socket is mounted",
+    });
+    message
+}
+
+/// Supplementary groups of this process, from `/proc`, where the kernel exposes them.
+fn process_groups() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|line| line.starts_with("Groups:"))?;
+        Some(line["Groups:".len()..].trim().to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -123,18 +184,31 @@ pub fn spec_from_inspect(
         return None;
     }
 
-    let Some(ip) = network_ip(info, cfg) else {
-        tracing::warn!(
-            container = ?info.name,
-            "container has no bridge network address; skipping (host networking cannot share 7551)"
-        );
-        return None;
-    };
-
     let port = labels
         .get(&cfg.port_label)
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(cfg.port);
+
+    // A proxy in front of the container's own address may drop fragmented
+    // datagrams, which a ~1.8 KB signaling offer always is. The host's published
+    // port does not, so prefer it when the operator asks for it.
+    let address = match cfg
+        .published_ports
+        .then(|| published_address(info, port))
+        .flatten()
+    {
+        Some(host_address) => host_address,
+        None => {
+            let Some(ip) = network_ip(info, cfg) else {
+                tracing::warn!(
+                    container = ?info.name,
+                    "container has no bridge network address; skipping (host networking cannot share 7551)"
+                );
+                return None;
+            };
+            format!("{ip}:{port}")
+        }
+    };
 
     let id = info.id.clone()?;
     let name = labels
@@ -151,8 +225,45 @@ pub fn spec_from_inspect(
         provider: "docker".to_string(),
         id,
         name,
-        address: format!("{ip}:{port}"),
+        address,
     })
+}
+
+/// The host address a container publishes `port`/udp on, if any.
+///
+/// A wildcard bind answers on loopback, which is where a router that shares the
+/// host's network namespace looks. A container that publishes on one specific
+/// address answers there and nowhere else, so that address has to be used
+/// instead. A binding reachable only over IPv6 is skipped: the router is IPv4.
+fn published_address(info: &ContainerInspectResponse, port: u16) -> Option<String> {
+    let bindings = info
+        .network_settings
+        .as_ref()?
+        .ports
+        .as_ref()?
+        .get(&format!("{port}/udp"))?
+        .as_ref()?;
+
+    let mut specific = None;
+    for binding in bindings {
+        let Some(host_port) = binding
+            .host_port
+            .as_deref()
+            .and_then(|value| value.parse::<u16>().ok())
+        else {
+            continue;
+        };
+        match binding.host_ip.as_deref() {
+            None | Some("") | Some("0.0.0.0") | Some("::") => {
+                return Some(format!("127.0.0.1:{host_port}"));
+            }
+            Some(host_ip) if host_ip.parse::<Ipv4Addr>().is_ok() => {
+                specific = specific.or_else(|| Some(format!("{host_ip}:{host_port}")));
+            }
+            Some(_) => {}
+        }
+    }
+    specific
 }
 
 /// Match any configured `key=value` enable label.

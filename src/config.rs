@@ -75,6 +75,19 @@ pub struct DockerConfig {
     /// Container listening port for NetherNet LAN traffic.
     #[serde(default = "default_backend_port")]
     pub port: u16,
+    /// Reach containers through their published host port instead of their
+    /// container address.
+    ///
+    /// Container addresses served by a VM proxy can drop fragmented datagrams,
+    /// and a NetherNet offer is about 1.8 KB, so a join fails where a probe
+    /// succeeds. Port forwarding carries them, at the cost of one published
+    /// port per world. Falls back to the container address when a container
+    /// publishes nothing.
+    ///
+    /// The address is the host's, so the router must share the host's network
+    /// namespace: a process on the host, or host networking in a container.
+    #[serde(default)]
+    pub published_ports: bool,
     /// Label holding a display name override.
     #[serde(default = "default_name_label")]
     pub name_label: String,
@@ -128,6 +141,7 @@ impl Default for DockerConfig {
             interval: default_docker_interval(),
             network: None,
             port: default_backend_port(),
+            published_ports: false,
             name_label: default_name_label(),
             port_label: default_port_label(),
         }
