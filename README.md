@@ -54,8 +54,8 @@ YAML with unknown keys rejected, so typos fail at startup.
 
 `docker` settings: `enabled` (false), `socket` (`/var/run/docker.sock`),
 `labels` (`rustmine.enable=true`, `manymine.enable=true`), `interval` (`2s`),
-`network` (preferred network, unset), `port` (7551), `name_label`
-(`rustmine.name`), `port_label` (`rustmine.port`).
+`network` (preferred network, unset), `port` (7551), `published_ports` (false),
+`name_label` (`rustmine.name`), `port_label` (`rustmine.port`).
 
 ## Providers
 
@@ -64,6 +64,16 @@ The address is the container's IP on the preferred network (else the first
 network by name) at UDP 7551. `rustmine.port` overrides the port and
 `rustmine.name` the display name. Host-network containers are skipped: they
 cannot share 7551 with the router.
+
+With `published_ports: true` the address is instead `127.0.0.1` and the host
+port the container publishes for `port`/udp; containers that publish nothing
+keep their container address. Reach for it when the container runtime proxies
+container addresses: a NetherNet signaling request carries a ~1.8 KB SDP offer,
+so it arrives as IP fragments, and OrbStack on macOS drops exactly those through
+its direct-IP path while its port forwarding carries them. A probe succeeds and
+the join fails, which is what the lab hit. The address is the host's, so the
+router must share the host's network namespace: a process on the host, or host
+networking in a container.
 
 **Static (v1).** A configured list of `host:port` endpoints. A static entry
 must be a distinct listener; pointing one at the router's own address and
@@ -187,7 +197,7 @@ cargo run -- run   --config config/rustmine.yaml
 
 The shell provides Rust with clippy, rustfmt, rust-analyzer, `just`, the Docker
 CLI, `curl`, `jq`, and the build helpers some crates expect. `just lab` also
-needs a reachable Docker daemon and `DOCKER_GID` (see the two-world lab).
+needs a reachable Docker daemon (see the two-world lab).
 `nix run .# -- check --config config/rustmine.yaml` runs the packaged binary
 without a shell.
 
@@ -197,12 +207,64 @@ without a shell.
 ./scripts/lab-check.sh
 ```
 
-Starts `docker-compose.lab.yaml` (two `itzg/minecraft-bedrock-server` worlds on
-NetherNet with distinct UDP ranges, plus `rustmine` on host networking), then
-polls `/status` until both worlds are reachable, and prints the backend list.
-The compose file requires `DOCKER_GID` (the socket's group); the script exports
-it, and `docker compose config` needs it too:
-`export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)`.
+Starts the two `itzg/minecraft-bedrock-server` worlds from
+`docker-compose.lab.yaml` and runs the router from the current source on the
+host — `target/debug/rustmine run --config config/rustmine.lab.yaml` — then polls
+`/status` until both worlds are reachable and prints the backend list.
+
+The router runs on the host rather than in a container because the lab exists to
+prove LAN discovery, and that needs the router to own the machine's real
+interfaces. On macOS a container sits inside OrbStack's or Docker Desktop's VM
+and cannot do that. The worlds stay up between runs, so a second `just lab`
+rebuilds the binary and restarts only the router; the worlds are reused. The
+router is left running on success, so a real client can be pointed at it, with
+its log at `target/lab-router.log`.
+
+`just lab-container` runs the router from the packaged image instead
+(`docker-compose.lab-router.yaml` merged with the worlds), which is the
+`§9.1` deployment shape: distroless, nonroot, `cap_drop: [ALL]`, host
+networking, and the Docker socket's group. It only makes sense where a container
+can share the LAN interface. That variant needs `DOCKER_GID`; the script fills it
+in from `rustmine docker-socket-gid`, which reads the group from inside a
+container because a container runtime on macOS serves the socket from a VM,
+where the host's group number does not apply. A `DOCKER_GID` exported in the
+shell is ignored when it disagrees.
+
+A provider that never reconciles cannot recover by waiting, so both scripts
+report it after twenty seconds (`LAB_PROVIDER_GRACE`) with the router's log
+instead of polling until `LAB_TIMEOUT`.
+
+`just lab-down` (or `./scripts/lab-down.sh`) stops the router — native or
+container — both worlds, and the compose network. The worlds keep no volumes, so
+their data is discarded; extra arguments go to `docker compose down`, e.g.
+`just lab-down --rmi local` to drop the images too.
+
+Each world also publishes its discovery listener on loopback as UDP 27551 /
+27552, and `config/rustmine.lab.yaml` sets `docker.published_ports: true`, so the
+router reaches the worlds over loopback rather than through their container
+addresses.
+That difference matters on macOS: OrbStack's direct-container-IP path drops the
+fragmented ~1.8 KB signaling offer, while its port forwarding does not.
+
+`cargo run --example discovery-probe -- 255.255.255.255:7551` sends one
+discovery request, the way a client does, and prints the worlds that answer.
+Pass a second argument to send from a specific address (for example the
+machine's LAN address) to test that path instead of loopback.
+
+Both scripts fill `SERVER_UDP_PORTS` with this machine's LAN address
+(`LAB_ADVERTISE_IP` overrides it), because that property is the address a joining
+client is told to use; the compose default is a documentation address that goes
+nowhere. They also disable the world's allow-list, which refuses every player
+while it is on and empty. On a Mac the address comes from `route -n get default`
+plus `ipconfig getifaddr`.
+
+Because `just lab` puts the router on the host, it binds the machine's own
+interfaces: `/status` on `127.0.0.1:9101`, UDP 7551 everywhere, and clients in
+the same broadcast domain find it. On macOS that is the Mac's interfaces, and
+OrbStack lets the router reach the worlds' container addresses (`192.168.x.x`)
+directly. The container variant is reachable from the Mac's `localhost`; check
+with `lsof -nP -iUDP:7551` and the probe from another machine if you need it on
+the LAN.
 
 Recorded run (BDS 1.26.66, Docker-in-Docker, 2026-11-22):
 
@@ -229,24 +291,92 @@ pongs: 2
 
 Two worlds, one router, one real Minecraft client: both worlds appear in
 "LAN Games", each joins, and gameplay traffic does not pass through
-`rustmine`. The lab script proves discovery and reachability without a client;
-this gate needs one.
+`rustmine`. The lab scripts prove discovery and reachability without a client;
+this gate needs one, and it needs a host where all three parties share a network:
+
+- the router must be on the client's broadcast domain to receive the discovery
+  request and answer it;
+- the router must reach each world's UDP 7551 listener to probe it;
+- the client must reach the world's public UDP port directly, because `rustmine`
+  relays only discovery replies and signaling — gameplay never goes through it.
+
+On macOS the worlds have to run in a Linux VM (OrbStack, Docker Desktop) because
+BDS has no macOS build, so two things decide whether this gate can pass there:
+
+- **Local Network permission.** macOS denies a process access to the local
+  network unless the app that launched it is allowed, and a denied send fails as
+  `No route to host`, indistinguishable from a missing route. Check
+  System Settings → Privacy & Security → Local Network for the terminal (and for
+  the client). This bites the probe and the router equally.
+- **Routing from the host to the VM.** OrbStack and Docker Desktop keep container
+  addresses inside the VM; some runtimes route them from the host, some proxy
+  TCP only. Send a discovery request to a world's address from the host to find
+  out. Answering does not settle it, though: a proxy that carries a 64-byte
+  probe can still drop the ~1.8 KB offer of a real join, which arrives as IP
+  fragments. That is what `docker.published_ports` answers, and what the lab hit.
+
+Publishing the worlds' ports does not substitute for the Local Network
+permission, and it does not put the router on the network either: the router
+answers discovery from one socket per world on an ephemeral port, and a client
+sends its signaling to the source port of the pong it received, which no port
+forward can carry. What publishing does fix is the router's own path to the
+worlds.
+
+The gate has passed both ways: on a Linux host, and on a Mac with OrbStack
+running the router as a host process against worlds in the VM with
+`published_ports` on.
+
+What each lab shape proves: `just lab` (router on the host) is the one that can
+serve a real client. `just lab-container` proves the router finds and probes the
+worlds, but its sockets live in the VM's namespace, so a client on the LAN never
+sees it.
 
 ## Troubleshooting
 
 - **No worlds visible.** Check `/status`: are the providers `ok`? A backend
   with `reachable: false` never answered a probe. Verify the world listens on
   UDP 7551 inside its container and that the router can reach its IP.
+- **The docker provider is not `ok`.** The router cannot reach the Docker
+  socket, and it logs the socket's group next to its own groups. `just lab` runs
+  as your user, so check that you can talk to Docker yourself. Under
+  `just lab-container` the fix is the `group_add` entry, which that script fills
+  from `rustmine docker-socket-gid`; a container created before a Docker restart
+  also keeps the old socket inode, so recreate it:
+  `docker compose -f docker-compose.lab.yaml -f docker-compose.lab-router.yaml up -d --force-recreate rustmine`.
+- **A client sees the worlds but the join times out.** Discovery and the
+  worlds' UDP 7551 path are fine, so look at `/status`: `signals_forwarded`
+  climbing means the router relayed the client's request, and `signals_dropped`
+  climbing means replies are being discarded. With
+  `RUSTMINE_LOG=warn,rustmine=debug` the router logs the signaling it relays
+  (`forwarding a client signal to its backend`, `relaying a backend signal to
+  its client`) and every datagram it could not parse — the `rustmine=debug`
+  filter keeps hyper's chatter out. If `signals_forwarded` climbs and the world
+  still never answers, the runtime dropped the client's ~1.8 KB offer in
+  transit: turn on `docker.published_ports`, as the lab does.
 - **World visible but the join fails.** Discovery and signaling work; the
   world's ICE candidates are unreachable. Set and publish `SERVER_UDP_PORTS`.
 - **Wrong world answers.** Two worlds must not report the same network ID;
   the registry keeps the first and logs the conflict.
 - **Port already in use.** The status listener or UDP 7551 is taken; startup
   fails with the address named.
+- **`discovery-probe` says "No route to host" for `255.255.255.255`.** The
+  datagram never left the machine: macOS does not always route the limited
+  broadcast address (a VPN or several interfaces is enough). Send the subnet
+  broadcast instead — `ipconfig getifaddr en0` gives the address, so
+  `192.168.1.255:7551` for a /24 — or pass an interface address as the probe's
+  second argument.
+- **Is the router really on the host network?** `ss -lun | grep 7551` lists the
+  router's UDP socket: `just lab` runs it as a normal process, so it owns the
+  machine's interfaces. `just lab-container` instead relies on Docker's host
+  networking (`docker inspect rustmine-rustmine-1 --format
+  '{{.HostConfig.NetworkMode}}'` prints `host`); if the container runtime serves
+  the network from a VM, the client's broadcast never reaches it.
 
 ## Protocol note
 
 `rustmine` relays UDP 7551 discovery responses and signaling datagrams
 verbatim. It decrypts only enough to read the packet type, sender, and
-recipient network IDs, and it constructs only its own discovery requests. SDP
+recipient network IDs, and it constructs only its own discovery requests. A
+signaling payload it cannot interpret — a world answering a rejected offer sends
+an empty one — is still relayed by recipient ID. SDP
 contents, player names, and XUIDs are never logged.
