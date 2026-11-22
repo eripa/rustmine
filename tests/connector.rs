@@ -1,0 +1,113 @@
+mod support;
+
+use rustmine::backend::connector::{ConnectorConfig, spawn_connector};
+use rustmine::backend::spec::BackendSpec;
+use rustmine::router::client_table::ClientTable;
+use rustmine::status::Counters;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use support::FakeBackend;
+use tokio::sync::RwLock;
+
+#[test]
+fn client_table_expires_and_bounds_entries() {
+    let table = ClientTable::new(Duration::from_secs(5), 2);
+    let now = Instant::now();
+    let a: std::net::SocketAddr = "127.0.0.1:1000".parse().unwrap();
+    table.insert("b", 1, a, now);
+    assert_eq!(table.get("b", 1, now), Some(a));
+    assert_eq!(table.get("b", 1, now + Duration::from_secs(6)), None);
+    table.insert("b", 2, "127.0.0.1:1001".parse().unwrap(), now);
+    table.insert("b", 3, "127.0.0.1:1002".parse().unwrap(), now);
+    assert_eq!(table.len(), 2);
+}
+
+#[tokio::test]
+async fn connector_probes_backend_and_relays_backend_message_to_client() {
+    let backend = FakeBackend::start(0x1122_3344_5566_7788).await;
+    let clients = Arc::new(ClientTable::new(Duration::from_secs(60), 16));
+    let index = Arc::new(RwLock::new(HashMap::new()));
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "dev".into(),
+            name: "dev".into(),
+            address: backend.addr().to_string(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        clients.clone(),
+        index.clone(),
+        Arc::new(Counters::default()),
+    )
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.state().read().await.network_id == Some(0x1122_3344_5566_7788) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let client_addr = client.local_addr().unwrap();
+    clients.insert("static/dev", 55, client_addr, Instant::now());
+
+    backend
+        .send_to_client(handle.addr, 55, "CONNECTRESPONSE 1 v=0")
+        .await;
+    let mut buf = [0u8; 2048];
+    let (n, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(n > 0);
+}
+
+#[tokio::test]
+async fn connector_counts_message_for_unknown_client_as_dropped() {
+    let backend = FakeBackend::start(1).await;
+    let counters = Arc::new(Counters::default());
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "dev".into(),
+            name: "dev".into(),
+            address: backend.addr().to_string(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        Arc::new(ClientTable::new(Duration::from_secs(60), 16)),
+        Arc::new(RwLock::new(HashMap::new())),
+        counters.clone(),
+    )
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.state().read().await.network_id == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    backend
+        .send_to_client(handle.addr, 123, "CONNECTRESPONSE 1 v=0")
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(counters.snapshot().signals_dropped, 1);
+}

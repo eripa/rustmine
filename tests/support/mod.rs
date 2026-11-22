@@ -1,0 +1,165 @@
+//! Shared in-process fakes for the router's integration tests.
+
+#![allow(dead_code)]
+
+use rustmine::nethernet::codec::{
+    MAX_DATAGRAM, ParsedDatagram, encode_message, encode_request, encode_response, parse,
+};
+use rustmine::nethernet::message::{Signal, SignalKind};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::UdpSocket;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+/// The 69-byte v7 advertisement used by every fixture.
+pub const V7_ADVERTISEMENT_HEX: &str = "0712707269736d6172696e652d6861726e657373a22207312e32362e35310d426564726f636b206c6576656c00140000000001103161633565343831393932633235613008";
+
+/// A v7 advertisement as bytes.
+pub fn v7_advertisement() -> Vec<u8> {
+    hex::decode(V7_ADVERTISEMENT_HEX).expect("fixture is valid hex")
+}
+
+/// A backend that speaks the LAN protocol.
+pub struct FakeBackend {
+    network_id: u64,
+    addr: SocketAddr,
+    socket: Arc<UdpSocket>,
+    shutdown: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl FakeBackend {
+    /// Start a fake backend answering discovery and CONNECTREQUEST.
+    pub async fn start(network_id: u64) -> Self {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let addr = socket.local_addr().unwrap();
+        let (shutdown, mut rx) = watch::channel(false);
+        let advertisement = v7_advertisement();
+
+        let listening = Arc::clone(&socket);
+        let task = tokio::spawn(async move {
+            let mut buf = vec![0u8; MAX_DATAGRAM];
+            loop {
+                tokio::select! {
+                    _ = rx.changed() => break,
+                    result = listening.recv_from(&mut buf) => {
+                        let Ok((len, src)) = result else { break };
+                        match parse(&buf[..len]) {
+                            Ok(ParsedDatagram::Request { .. }) => {
+                                let response = encode_response(network_id, &advertisement);
+                                let _ = listening.send_to(&response, src).await;
+                            }
+                            Ok(ParsedDatagram::Message { sender_id, signal, .. })
+                                if signal.kind == SignalKind::ConnectRequest =>
+                            {
+                                let reply = Signal {
+                                    kind: SignalKind::ConnectResponse,
+                                    connection_id: signal.connection_id,
+                                    payload: "v=0".to_string(),
+                                };
+                                let datagram = encode_message(network_id, sender_id, &reply);
+                                let _ = listening.send_to(&datagram, src).await;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+
+        Self {
+            network_id,
+            addr,
+            socket,
+            shutdown,
+            task,
+        }
+    }
+
+    /// The backend's LAN listener address.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// The backend's network ID.
+    pub fn network_id(&self) -> u64 {
+        self.network_id
+    }
+
+    /// Send a signaling message from the backend to `dst`.
+    pub async fn send_to_client(&self, dst: SocketAddr, recipient_id: u64, payload: &str) {
+        let signal = Signal::parse(payload).expect("valid signal payload");
+        let datagram = encode_message(self.network_id, recipient_id, &signal);
+        let _ = self.socket.send_to(&datagram, dst).await;
+    }
+
+    /// Stop answering and release the socket.
+    pub async fn stop(self) {
+        let _ = self.shutdown.send(true);
+        let _ = self.task.await;
+    }
+}
+
+/// A browser that asks for LAN worlds.
+pub struct FakeClient {
+    network_id: u64,
+    socket: UdpSocket,
+}
+
+impl FakeClient {
+    /// Bind an ephemeral socket with a fixed network ID.
+    pub async fn start() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        Self {
+            network_id: 0x0102_0304_0506_0708,
+            socket,
+        }
+    }
+
+    /// The client's network ID.
+    pub fn network_id(&self) -> u64 {
+        self.network_id
+    }
+
+    /// Send a discovery request and collect replies for 300 ms.
+    pub async fn request(&self, dst: SocketAddr) -> Vec<(SocketAddr, ParsedDatagram)> {
+        let datagram = encode_request(self.network_id);
+        self.socket.send_to(&datagram, dst).await.unwrap();
+
+        let mut replies = Vec::new();
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        while let Ok(Ok((len, src))) =
+            tokio::time::timeout_at(deadline, self.socket.recv_from(&mut buf)).await
+        {
+            if let Ok(parsed) = parse(&buf[..len]) {
+                replies.push((src, parsed));
+            }
+        }
+        replies
+    }
+
+    /// Send a CONNECTREQUEST for `recipient_id`.
+    pub async fn send_connect_request(&self, dst: SocketAddr, recipient_id: u64) {
+        let signal = Signal {
+            kind: SignalKind::ConnectRequest,
+            connection_id: 42,
+            payload: "v=0".to_string(),
+        };
+        let datagram = encode_message(self.network_id, recipient_id, &signal);
+        self.socket.send_to(&datagram, dst).await.unwrap();
+    }
+
+    /// Receive one parsable datagram.
+    pub async fn recv_datagram(&self) -> (SocketAddr, ParsedDatagram) {
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        loop {
+            let (len, src) = self.socket.recv_from(&mut buf).await.unwrap();
+            if let Ok(parsed) = parse(&buf[..len]) {
+                return (src, parsed);
+            }
+        }
+    }
+}

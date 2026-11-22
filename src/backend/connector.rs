@@ -1,0 +1,267 @@
+//! Per-backend UDP socket actor: probes the backend and relays signaling verbatim.
+
+use crate::backend::spec::BackendSpec;
+use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
+use crate::router::client_table::ClientTable;
+use crate::status::Counters;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::{RwLock, mpsc};
+use tokio::time::{MissedTickBehavior, interval};
+
+/// Sender ID the router uses for its own probes.
+const PROBE_SENDER_ID: u64 = 0;
+
+/// Map of network ID → connector key.
+pub type NetworkIndex = Arc<RwLock<HashMap<u64, String>>>;
+
+/// Per-backend socket and probe settings.
+#[derive(Debug, Clone)]
+pub struct ConnectorConfig {
+    /// How often to probe the backend.
+    pub probe_interval: Duration,
+    /// How long silence may last before the backend is unadvertised.
+    pub unreachable_after: Duration,
+    /// Source address to bind per-backend sockets to.
+    pub advertise_address: Option<IpAddr>,
+}
+
+/// What the actor knows about its backend.
+#[derive(Debug, Clone, Default)]
+pub struct BackendState {
+    /// The backend's network ID, once it has answered.
+    pub network_id: Option<u64>,
+    /// The last verified discovery response, forwarded verbatim to clients.
+    pub last_response: Option<Vec<u8>>,
+    /// When the last response arrived.
+    pub last_seen: Option<Instant>,
+}
+
+/// Commands accepted by a connector actor.
+#[derive(Debug)]
+pub enum ConnectorCommand {
+    /// Relay a client datagram to the backend, recording the client address.
+    Forward {
+        /// Raw datagram from the client.
+        datagram: Vec<u8>,
+        /// Where the client sent it from.
+        client_addr: SocketAddr,
+    },
+    /// Send a cached datagram from this backend's socket.
+    SendTo {
+        /// Raw datagram to send.
+        datagram: Vec<u8>,
+        /// Destination address.
+        addr: SocketAddr,
+    },
+    /// Stop the actor and close the socket.
+    Shutdown,
+}
+
+/// Caller-side handle for one connector.
+#[derive(Clone)]
+pub struct ConnectorHandle {
+    /// Registry key (`provider/id`).
+    pub key: String,
+    /// The connector socket's local address; pongs are sent from here.
+    pub addr: SocketAddr,
+    /// Command channel to the actor.
+    pub tx: mpsc::Sender<ConnectorCommand>,
+    state: Arc<RwLock<BackendState>>,
+}
+
+impl ConnectorHandle {
+    /// The backend state shared with the actor.
+    pub fn state(&self) -> Arc<RwLock<BackendState>> {
+        Arc::clone(&self.state)
+    }
+
+    /// Whether the backend answered within `unreachable_after`.
+    pub async fn is_reachable(&self, now: Instant, cfg: &ConnectorConfig) -> bool {
+        self.state
+            .read()
+            .await
+            .last_seen
+            .is_some_and(|seen| now.saturating_duration_since(seen) <= cfg.unreachable_after)
+    }
+}
+
+/// Bind a socket for `spec` and start probing and relaying.
+pub fn spawn_connector(
+    spec: BackendSpec,
+    cfg: ConnectorConfig,
+    clients: Arc<ClientTable>,
+    index: NetworkIndex,
+    counters: Arc<Counters>,
+) -> anyhow::Result<ConnectorHandle> {
+    let backend_addr = resolve(&spec.address)?;
+    let bind_ip = cfg
+        .advertise_address
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+
+    let std_socket = std::net::UdpSocket::bind(SocketAddr::new(bind_ip, 0))?;
+    std_socket.set_nonblocking(true)?;
+    let socket = UdpSocket::from_std(std_socket)?;
+    let addr = socket.local_addr()?;
+
+    let key = format!("{}/{}", spec.provider, spec.id);
+    let state = Arc::new(RwLock::new(BackendState::default()));
+    let (tx, commands) = mpsc::channel(64);
+
+    let actor = Actor {
+        socket,
+        backend_addr,
+        key: key.clone(),
+        probe_interval: cfg.probe_interval,
+        state: Arc::clone(&state),
+        clients,
+        index,
+        counters,
+    };
+    tokio::spawn(actor.run(commands));
+
+    Ok(ConnectorHandle {
+        key,
+        addr,
+        tx,
+        state,
+    })
+}
+
+/// Parse `host:port`, resolving a hostname if needed.
+fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
+    if let Ok(addr) = address.parse() {
+        return Ok(addr);
+    }
+    address
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("backend address {address} did not resolve"))
+}
+
+struct Actor {
+    socket: UdpSocket,
+    backend_addr: SocketAddr,
+    key: String,
+    probe_interval: Duration,
+    state: Arc<RwLock<BackendState>>,
+    clients: Arc<ClientTable>,
+    index: NetworkIndex,
+    counters: Arc<Counters>,
+}
+
+impl Actor {
+    async fn run(self, mut commands: mpsc::Receiver<ConnectorCommand>) {
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        let mut ticker = interval(self.probe_interval);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            tokio::select! {
+                received = self.socket.recv_from(&mut buf) => {
+                    let Ok((len, src)) = received else { break };
+                    self.handle_datagram(&buf[..len], src).await;
+                }
+                _ = ticker.tick() => {
+                    let request = encode_request(PROBE_SENDER_ID);
+                    let _ = self.socket.send_to(&request, self.backend_addr).await;
+                }
+                command = commands.recv() => {
+                    if !self.handle_command(command).await {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn handle_datagram(&self, datagram: &[u8], src: SocketAddr) {
+        match parse(datagram) {
+            Ok(ParsedDatagram::Response { sender_id, .. }) => {
+                {
+                    let mut state = self.state.write().await;
+                    state.network_id = Some(sender_id);
+                    state.last_response = Some(datagram.to_vec());
+                    state.last_seen = Some(Instant::now());
+                }
+                self.index.write().await.insert(sender_id, self.key.clone());
+            }
+            Ok(ParsedDatagram::Message {
+                sender_id,
+                recipient_id,
+                ..
+            }) => {
+                let network_id = self.state.read().await.network_id;
+                if network_id == Some(recipient_id) {
+                    // A client addressing this backend: remember it, relay.
+                    self.clients
+                        .insert(&self.key, sender_id, src, Instant::now());
+                    if self
+                        .socket
+                        .send_to(datagram, self.backend_addr)
+                        .await
+                        .is_ok()
+                    {
+                        self.counters
+                            .signals_forwarded
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                } else {
+                    // This backend addressing a client: relay or drop.
+                    match self.clients.get(&self.key, recipient_id, Instant::now()) {
+                        Some(addr) => {
+                            if self.socket.send_to(datagram, addr).await.is_ok() {
+                                self.counters
+                                    .signals_forwarded
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        None => {
+                            self.counters
+                                .signals_dropped
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+            Ok(ParsedDatagram::Request { .. }) | Err(_) => {}
+        }
+    }
+
+    /// Returns false when the actor should stop.
+    async fn handle_command(&self, command: Option<ConnectorCommand>) -> bool {
+        match command {
+            Some(ConnectorCommand::Forward {
+                datagram,
+                client_addr,
+            }) => {
+                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram) {
+                    self.clients
+                        .insert(&self.key, sender_id, client_addr, Instant::now());
+                }
+                if self
+                    .socket
+                    .send_to(&datagram, self.backend_addr)
+                    .await
+                    .is_ok()
+                {
+                    self.counters
+                        .signals_forwarded
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                true
+            }
+            Some(ConnectorCommand::SendTo { datagram, addr }) => {
+                if self.socket.send_to(&datagram, addr).await.is_ok() {
+                    self.counters.responses_sent.fetch_add(1, Ordering::Relaxed);
+                }
+                true
+            }
+            Some(ConnectorCommand::Shutdown) | None => false,
+        }
+    }
+}
