@@ -1,0 +1,20 @@
+# Lab configuration: worlds are discovered through Docker labels only.
+listen: "0.0.0.0:7551"
+status_listen: "127.0.0.1:9101"
+probe_interval: "1s"
+unreachable_after: "3s"
+client_ttl: "5m"
+log_format: json
+
+docker:
+  enabled: true
+  socket: /var/run/docker.sock
+  labels:
+    - rustmine.enable=true
+  interval: "2s"
+  network: minecraft
+  port: 7551
+  name_label: rustmine.name
+  port_label: rustmine.port
+
+static: []

@@ -1,0 +1,47 @@
+# Two Bedrock worlds behind one rustmine router, for the LAN-discovery lab.
+#
+# rustmine runs on host networking so it sees client broadcasts on UDP 7551 and
+# can reach the worlds' bridge addresses. Each world needs its own public UDP
+# range; those ports belong to gameplay and never pass through rustmine.
+services:
+  rustmine:
+    image: rustmine:dev
+    build:
+      context: .
+    network_mode: host
+    # The image runs as nonroot; the mounted socket is root:<docker-gid> 660.
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID from stat -c %g /var/run/docker.sock}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config/rustmine.lab.yaml:/config/rustmine.yaml:ro
+    restart: unless-stopped
+
+  world-a:
+    image: itzg/minecraft-bedrock-server:2026.11.1
+    environment:
+      EULA: "TRUE"
+      TRANSPORT: nethernet
+      SERVER_NAME: "World A"
+      SERVER_UDP_PORTS: "203.0.113.10:19489:19489"
+    ports:
+      - "19489:19489/udp"
+    labels:
+      - rustmine.enable=true
+    networks: [minecraft]
+
+  world-b:
+    image: itzg/minecraft-bedrock-server:2026.11.1
+    environment:
+      EULA: "TRUE"
+      TRANSPORT: nethernet
+      SERVER_NAME: "World B"
+      SERVER_UDP_PORTS: "203.0.113.10:19500:19500"
+    ports:
+      - "19500:19500/udp"
+    labels:
+      - rustmine.enable=true
+    networks: [minecraft]
+
+networks:
+  minecraft:

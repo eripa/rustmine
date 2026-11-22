@@ -1,0 +1,8 @@
+target
+.git
+.github
+.superpowers
+.worktrees
+docs
+vendor
+REPORT.md
