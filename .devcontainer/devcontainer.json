@@ -3,6 +3,11 @@
   // rustup/cargo/git preinstalled; runs as the non-root "vscode" user.
   "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
   "features": {
+    // Docker-in-Docker: a private dockerd runs inside this container, so
+    // `docker build`/`docker run` work without the host's daemon. The feature
+    // declares privileged: true (applied automatically by the dev container
+    // tooling) and keeps /var/lib/docker on a named volume.
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {},
     // gh is needed for issues/PRs from inside chat sessions.
     "ghcr.io/devcontainers/features/github-cli:1": {},
     // just runs the skill sync recipes in the justfile.
