@@ -3,3 +3,6 @@
 
 # Contains personal information and should not be commited.
 REPORT.md
+
+# Local git worktrees (git-ignored scratch space).
+/.worktrees/
