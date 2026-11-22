@@ -1,0 +1,36 @@
+{
+  "name": "rustmine",
+  // rustup/cargo/git preinstalled; runs as the non-root "vscode" user.
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "features": {
+    // gh is needed for issues/PRs from inside chat sessions.
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    // just runs the skill sync recipes in the justfile.
+    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {}
+  },
+  // socat/nc/tcpdump are for probing Bedrock UDP/TCP endpoints. Containers get
+  // NET_RAW by default, so tcpdump works without extra capabilities.
+  // `just init` pulls the superpowers submodule and regenerates .github/skills;
+  // `just` is installed by the feature above.
+  "postCreateCommand": "sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends socat tcpdump netcat-openbsd dnsutils jq && sudo rm -rf /var/lib/apt/lists/* && rustup component add clippy rustfmt && just init",
+  "remoteUser": "vscode",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "vizards.deepseek-v4-for-copilot"
+      ],
+      "settings": {
+        "rust-analyzer.check.command": "clippy",
+        "editor.formatOnSave": true,
+        "[rust]": {
+          "editor.defaultFormatter": "rust-lang.rust-analyzer"
+        },
+        "[toml]": {
+          "editor.defaultFormatter": "tamasfe.even-better-toml"
+        }
+      }
+    }
+  }
+}

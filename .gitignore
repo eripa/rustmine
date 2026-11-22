@@ -1,0 +1,5 @@
+# Generated from the vendor/superpowers submodule by scripts/sync-skills.sh.
+/.github/skills/
+
+# Contains personal information and should not be commited.
+REPORT.md

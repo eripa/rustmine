@@ -1,0 +1,21 @@
+{
+    // Domains Copilot may fetch without asking. Keys are URL patterns; a value of
+    // `true` approves both the request and adding the response to chat context.
+    // Use `{ "approveRequest": true, "approveResponse": false }` per entry if you
+    // want fetched pages reviewed before they enter the model context.
+    "chat.tools.urls.autoApprove": {
+        "https://github.com": true,
+        "https://*.github.com": true,
+        "https://raw.githubusercontent.com": true,
+        "https://crates.io": true,
+        "https://*.crates.io": true,
+        "https://static.crates.io": true,
+        "https://docs.rs": true,
+        "https://lib.rs": true,
+        "https://doc.rust-lang.org": true,
+        "https://www.rust-lang.org": true,
+        "https://code.visualstudio.com": true,
+        "https://github.com/dmreiland/manymine/": true,
+        "https://mojang.github.io/bedrock-protocol-docs/guides/nether-net-onboarding-guide/": true
+    }
+}
