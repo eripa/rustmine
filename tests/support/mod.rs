@@ -41,6 +41,7 @@ pub struct FakeBackend {
     network_id: u64,
     addr: SocketAddr,
     socket: Arc<UdpSocket>,
+    probes: Arc<std::sync::Mutex<Vec<u64>>>,
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -52,6 +53,8 @@ impl FakeBackend {
         let addr = socket.local_addr().unwrap();
         let (shutdown, mut rx) = watch::channel(false);
         let advertisement = v7_advertisement();
+        let probes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&probes);
 
         let listening = Arc::clone(&socket);
         let task = tokio::spawn(async move {
@@ -62,7 +65,8 @@ impl FakeBackend {
                     result = listening.recv_from(&mut buf) => {
                         let Ok((len, src)) = result else { break };
                         match parse(&buf[..len]) {
-                            Ok(ParsedDatagram::Request { .. }) => {
+                            Ok(ParsedDatagram::Request { sender_id }) => {
+                                recorded.lock().expect("probe log").push(sender_id);
                                 let response = encode_response(network_id, &advertisement);
                                 let _ = listening.send_to(&response, src).await;
                             }
@@ -88,9 +92,15 @@ impl FakeBackend {
             network_id,
             addr,
             socket,
+            probes,
             shutdown,
             task,
         }
+    }
+
+    /// Sender IDs of every discovery request this backend answered.
+    pub fn probe_senders(&self) -> Vec<u64> {
+        self.probes.lock().expect("probe log").clone()
     }
 
     /// The backend's LAN listener address.

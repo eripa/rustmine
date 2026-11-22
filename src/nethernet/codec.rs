@@ -75,10 +75,11 @@ pub fn parse(datagram: &[u8]) -> Result<ParsedDatagram, CodecError> {
     let plaintext = crypto::open(datagram).map_err(|_| CodecError::Crypto)?;
     let mut outer = Reader::new(&plaintext);
     let declared = usize::from(outer.u16()?);
-    let inner = outer
-        .remaining()
-        .get(..declared)
-        .ok_or(CodecError::Truncated)?;
+    let rest = outer.remaining();
+    // node-nethernet excludes the two length bytes from `declared`; BDS
+    // includes them. Taking the smaller bound accepts both without ever
+    // reading past the plaintext.
+    let inner = &rest[..declared.min(rest.len())];
 
     let mut packet = Reader::new(inner);
     let kind = packet.u16()?;

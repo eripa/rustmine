@@ -73,6 +73,46 @@ async fn connector_probes_backend_and_relays_backend_message_to_client() {
 }
 
 #[tokio::test]
+async fn connector_probes_with_a_nonzero_sender_id() {
+    let backend = FakeBackend::start(7).await;
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "dev".into(),
+            name: "dev".into(),
+            address: backend.addr().to_string(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        Arc::new(ClientTable::new(Duration::from_secs(60), 16)),
+        Arc::new(RwLock::new(HashMap::new())),
+        Arc::new(Counters::default()),
+    )
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.state().read().await.network_id == Some(7) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let senders = backend.probe_senders();
+    assert!(!senders.is_empty(), "no probe arrived");
+    assert!(
+        senders.iter().all(|sender| *sender != 0),
+        "probes used sender ID 0, which BDS ignores: {senders:?}"
+    );
+}
+
+#[tokio::test]
 async fn connector_counts_message_for_unknown_client_as_dropped() {
     let backend = FakeBackend::start(1).await;
     let counters = Arc::new(Counters::default());

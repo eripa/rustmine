@@ -4,6 +4,26 @@ use rustmine::nethernet::message::{Signal, SignalKind};
 const REQUEST: &str = include_str!("fixtures/discovery_request.hex");
 const RESPONSE: &str = include_str!("fixtures/discovery_response.hex");
 const MESSAGE: &str = include_str!("fixtures/discovery_message.hex");
+const BDS_RESPONSE: &str = include_str!("fixtures/bds_discovery_response.hex");
+
+#[test]
+fn parses_live_bds_discovery_response() {
+    // Captured from a live BDS 1.26.66 world. BDS writes `length` as the total
+    // plaintext length, including its own two bytes; the node-nethernet
+    // fixtures above exclude them. Both must parse.
+    let datagram = hex::decode(BDS_RESPONSE.trim()).unwrap();
+    match parse(&datagram).unwrap() {
+        ParsedDatagram::Response {
+            sender_id,
+            advertisement,
+        } => {
+            assert_eq!(sender_id, 0x084b_16fb_ee54_e2c3);
+            assert_eq!(advertisement[0], 0x07);
+            assert!(advertisement.windows(7).any(|bytes| bytes == b"World A"));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
 
 #[test]
 fn parses_discovery_request() {

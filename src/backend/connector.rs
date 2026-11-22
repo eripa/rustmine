@@ -14,7 +14,10 @@ use tokio::sync::{RwLock, mpsc};
 use tokio::time::{MissedTickBehavior, interval};
 
 /// Sender ID the router uses for its own probes.
-const PROBE_SENDER_ID: u64 = 0;
+///
+/// Must be nonzero: BDS ignores LAN discovery requests whose sender ID is 0,
+/// which was confirmed against a live 1.26.66 world.
+const PROBE_SENDER_ID: u64 = 1;
 
 /// Map of network ID → connector key.
 pub type NetworkIndex = Arc<RwLock<HashMap<u64, String>>>;
