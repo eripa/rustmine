@@ -6,3 +6,6 @@ REPORT.md
 
 # Local git worktrees (git-ignored scratch space).
 /.worktrees/
+
+# Rust build output.
+/target

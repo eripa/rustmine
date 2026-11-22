@@ -1,0 +1,57 @@
+use rustmine::config::{Config, LogFormat};
+use std::time::Duration;
+
+#[test]
+fn config_defaults_are_applied() {
+    let cfg = Config::from_yaml("{}").unwrap();
+    assert_eq!(cfg.listen.to_string(), "0.0.0.0:7551");
+    assert_eq!(cfg.status_listen.to_string(), "127.0.0.1:9101");
+    assert_eq!(cfg.probe_interval, Duration::from_secs(1));
+    assert_eq!(cfg.unreachable_after, Duration::from_secs(3));
+    assert_eq!(cfg.client_ttl, Duration::from_secs(300));
+    assert_eq!(cfg.log_format, LogFormat::Json);
+    assert!(!cfg.docker.enabled);
+    assert!(cfg.static_backends.is_empty());
+}
+
+#[test]
+fn config_parses_yaml_static_backends_and_durations() {
+    let cfg = Config::from_yaml(
+        "probe_interval: 250ms\nstatic:\n  - name: dev\n    address: \"172.18.0.4:7551\"\n",
+    )
+    .unwrap();
+    assert_eq!(cfg.probe_interval, Duration::from_millis(250));
+    assert_eq!(cfg.static_backends[0].name, "dev");
+    assert_eq!(cfg.static_backends[0].address, "172.18.0.4:7551");
+}
+
+#[test]
+fn config_rejects_unknown_keys() {
+    let err = Config::from_yaml("nope: true").unwrap_err();
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}
+
+#[test]
+fn config_rejects_kubernetes_enabled() {
+    let err = Config::from_yaml("kubernetes:\n  enabled: true\n").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Kubernetes provider is not implemented"),
+        "{err}"
+    );
+}
+
+#[test]
+fn config_rejects_static_entry_pointing_at_router() {
+    let err = Config::from_yaml(
+        "listen: 0.0.0.0:7551\nstatic:\n  - name: self\n    address: \"127.0.0.1:7551\"\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("points at the router"), "{err}");
+}
+
+#[test]
+fn config_rejects_non_ipv4_listen() {
+    let err = Config::from_yaml("listen: \"[::]:7551\"").unwrap_err();
+    assert!(err.to_string().contains("IPv4"), "{err}");
+}

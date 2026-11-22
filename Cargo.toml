@@ -1,0 +1,29 @@
+[package]
+name = "rustmine"
+version = "0.1.0"
+edition = "2024"
+description = "NetherNet LAN discovery and signaling multiplexer"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+aes = "0.9.4"
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+axum = "0.8.9"
+bollard = { version = "0.21.1", default-features = false, features = ["pipe", "rustls"] }
+cipher = "0.5.2"
+clap = { version = "4.6.9", features = ["derive", "env"] }
+hex = "0.4.3"
+hmac = "0.13.0"
+humantime-serde = "1.1.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_yaml_ng = "0.10"
+sha2 = "0.11.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }

@@ -1,0 +1,40 @@
+# rustmine configuration.
+#
+# Client-facing NetherNet LAN listener. Must be on the LAN to see client
+# broadcasts, so the router runs on host networking in Docker.
+listen: "0.0.0.0:7551"
+
+# Local status/health endpoint.
+status_listen: "127.0.0.1:9101"
+
+# Backend probes.
+probe_interval: "1s"
+unreachable_after: "3s"
+
+# Client routing entry lifetime.
+client_ttl: "5m"
+
+# "json" in containers, "pretty" on a terminal.
+log_format: json
+
+docker:
+  enabled: true
+  socket: /var/run/docker.sock
+  labels:
+    - rustmine.enable=true
+    - manymine.enable=true
+  interval: "2s"
+  network: minecraft       # preferred Docker network; optional
+  port: 7551
+  name_label: rustmine.name
+  port_label: rustmine.port
+
+# A static backend is a distinct UDP 7551 listener, never this router.
+# This example is a bridge-networked BDS.
+static:
+  - name: dev-world
+    address: "172.18.0.4:7551"
+
+# Accepted but rejected with a clear error in v1.
+kubernetes:
+  enabled: false
