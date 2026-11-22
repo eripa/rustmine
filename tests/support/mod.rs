@@ -13,6 +13,16 @@ use tokio::net::UdpSocket;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use rustmine::backend::connector::{
+    ConnectorConfig, ConnectorHandle, NetworkIndex, spawn_connector,
+};
+use rustmine::backend::spec::BackendSpec;
+use rustmine::router::client_table::ClientTable;
+use rustmine::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
+use rustmine::status::Counters;
+use std::collections::HashMap;
+use tokio::sync::RwLock;
+
 /// The 69-byte v7 advertisement used by every fixture.
 pub const V7_ADVERTISEMENT_HEX: &str = "0712707269736d6172696e652d6861726e657373a22207312e32362e35310d426564726f636b206c6576656c00140000000001103161633565343831393932633235613008";
 
@@ -161,5 +171,90 @@ impl FakeClient {
                 return (src, parsed);
             }
         }
+    }
+}
+
+/// A router with one connector per fake backend plus a discovery listener.
+pub struct TestRouter {
+    /// The discovery listener's address.
+    pub addr: SocketAddr,
+    /// The shared client routing table.
+    pub clients: Arc<ClientTable>,
+    /// The shared counters.
+    pub counters: Arc<Counters>,
+    connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    index: NetworkIndex,
+    discovery: DiscoveryHandle,
+}
+
+impl TestRouter {
+    /// Start connectors for `backends` and a listener on an ephemeral port.
+    pub async fn start(backends: &[&FakeBackend]) -> Self {
+        let clients = Arc::new(ClientTable::new(Duration::from_secs(60), 64));
+        let counters = Arc::new(Counters::default());
+        let index: NetworkIndex = Arc::new(RwLock::new(HashMap::new()));
+        let connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>> =
+            Arc::new(RwLock::new(HashMap::new()));
+
+        let connector_cfg = ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_millis(200),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        };
+
+        for backend in backends {
+            let spec = BackendSpec {
+                provider: "static".to_string(),
+                id: format!("id-{}", backend.network_id()),
+                name: format!("world-{}", backend.network_id()),
+                address: backend.addr().to_string(),
+            };
+            let handle = spawn_connector(
+                spec,
+                connector_cfg.clone(),
+                Arc::clone(&clients),
+                Arc::clone(&index),
+                Arc::clone(&counters),
+            )
+            .expect("connector starts");
+            connectors.write().await.insert(handle.key.clone(), handle);
+        }
+
+        let discovery = spawn_discovery_listener(
+            DiscoveryConfig {
+                listen: "127.0.0.1:0".parse().unwrap(),
+                rate_limit_per_sec: 20,
+                rate_limit_burst: 40,
+                unreachable_after: connector_cfg.unreachable_after,
+            },
+            Arc::clone(&connectors),
+            Arc::clone(&index),
+            Arc::clone(&counters),
+        )
+        .expect("discovery listener starts");
+
+        Self {
+            addr: discovery.addr,
+            clients,
+            counters,
+            connectors,
+            index,
+            discovery,
+        }
+    }
+
+    /// Block until every network ID has answered a probe.
+    pub async fn wait_for_network_ids(&self, ids: &[u64]) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let known: Vec<u64> = self.index.read().await.keys().copied().collect();
+                if ids.iter().all(|id| known.contains(id)) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("backends did not report network IDs");
     }
 }

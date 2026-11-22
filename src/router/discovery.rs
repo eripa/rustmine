@@ -1,0 +1,213 @@
+//! The client-facing UDP 7551 listener: answers discovery, routes signaling.
+
+use crate::backend::connector::{ConnectorCommand, ConnectorHandle, NetworkIndex};
+use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, parse};
+use crate::status::Counters;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::{RwLock, watch};
+use tokio::task::JoinHandle;
+
+/// Listener address and rate limits.
+#[derive(Debug, Clone)]
+pub struct DiscoveryConfig {
+    /// Address to bind.
+    pub listen: SocketAddr,
+    /// Sustained requests per second per source IP.
+    pub rate_limit_per_sec: u32,
+    /// Burst allowance per source IP.
+    pub rate_limit_burst: u32,
+    /// Advertisement staleness bound; older backends are not advertised.
+    pub unreachable_after: Duration,
+}
+
+/// Caller-side handle for the listener.
+pub struct DiscoveryHandle {
+    /// The bound listener address.
+    pub addr: SocketAddr,
+    /// Signals the listener to stop.
+    pub shutdown: watch::Sender<bool>,
+    /// The listener task.
+    pub join: JoinHandle<()>,
+}
+
+/// Bind `cfg.listen` and serve discovery and signaling.
+pub fn spawn_discovery_listener(
+    cfg: DiscoveryConfig,
+    connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    index: NetworkIndex,
+    counters: Arc<Counters>,
+) -> anyhow::Result<DiscoveryHandle> {
+    let std_socket = std::net::UdpSocket::bind(cfg.listen)?;
+    std_socket.set_nonblocking(true)?;
+    let addr = std_socket.local_addr()?;
+    let socket = UdpSocket::from_std(std_socket)?;
+
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let join = tokio::spawn(serve(socket, cfg, connectors, index, counters, shutdown_rx));
+
+    Ok(DiscoveryHandle {
+        addr,
+        shutdown,
+        join,
+    })
+}
+
+async fn serve(
+    socket: UdpSocket,
+    cfg: DiscoveryConfig,
+    connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    index: NetworkIndex,
+    counters: Arc<Counters>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut buf = vec![0u8; MAX_DATAGRAM];
+    let mut limiter = RateLimiter::new(cfg.rate_limit_per_sec, cfg.rate_limit_burst);
+
+    loop {
+        tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    break;
+                }
+            }
+            received = socket.recv_from(&mut buf) => {
+                let Ok((len, src)) = received else { break };
+                let datagram = &buf[..len];
+                let now = Instant::now();
+
+                if !limiter.allow(src.ip(), now) {
+                    counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+
+                match parse(datagram) {
+                    Ok(ParsedDatagram::Request { .. }) => {
+                        counters.discovery_requests.fetch_add(1, Ordering::Relaxed);
+                        advertise(&connectors, cfg.unreachable_after, now, src).await;
+                    }
+                    Ok(ParsedDatagram::Message { recipient_id, .. }) => {
+                        forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
+                    }
+                    Ok(ParsedDatagram::Response { .. }) | Err(_) => {
+                        counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Send each reachable backend's cached response from that backend's socket.
+async fn advertise(
+    connectors: &Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    unreachable_after: Duration,
+    now: Instant,
+    client: SocketAddr,
+) {
+    let connectors = connectors.read().await;
+
+    for handle in connectors.values() {
+        if !handle.is_reachable(now, unreachable_after).await {
+            continue;
+        }
+        let cached = handle.state().read().await.last_response.clone();
+        let Some(response) = cached else { continue };
+
+        let _ = handle
+            .tx
+            .send(ConnectorCommand::SendTo {
+                datagram: response,
+                addr: client,
+            })
+            .await;
+    }
+}
+
+/// Route a signaling datagram seen on 7551 by its recipient network ID.
+async fn forward(
+    connectors: &Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    index: &NetworkIndex,
+    recipient_id: u64,
+    datagram: &[u8],
+    client: SocketAddr,
+    counters: &Arc<Counters>,
+) {
+    let key = index.read().await.get(&recipient_id).cloned();
+    let handle = match key {
+        Some(key) => connectors.read().await.get(&key).cloned(),
+        None => None,
+    };
+
+    match handle {
+        Some(handle) => {
+            let _ = handle
+                .tx
+                .send(ConnectorCommand::Forward {
+                    datagram: datagram.to_vec(),
+                    client_addr: client,
+                })
+                .await;
+        }
+        None => {
+            counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Per-source-IP token bucket.
+struct RateLimiter {
+    rate: f64,
+    burst: f64,
+    buckets: HashMap<IpAddr, Bucket>,
+}
+
+struct Bucket {
+    tokens: f64,
+    last: Instant,
+}
+
+impl RateLimiter {
+    fn new(rate: u32, burst: u32) -> Self {
+        let burst = f64::from(burst.max(1));
+        Self {
+            rate: f64::from(rate),
+            burst,
+            buckets: HashMap::new(),
+        }
+    }
+
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        // Bound memory: forget sources that have been idle for a while.
+        if self.buckets.len() > 4096 {
+            let burst = self.burst;
+            let rate = self.rate;
+            self.buckets.retain(|_, bucket| {
+                let refill = now.saturating_duration_since(bucket.last).as_secs_f64() * rate;
+                bucket.tokens + refill < burst
+            });
+        }
+
+        let burst = self.burst;
+        let rate = self.rate;
+        let bucket = self.buckets.entry(ip).or_insert(Bucket {
+            tokens: burst,
+            last: now,
+        });
+
+        let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * rate).min(burst);
+        bucket.last = now;
+
+        if bucket.tokens >= 1.0 {
+            bucket.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}

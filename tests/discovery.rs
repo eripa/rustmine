@@ -1,0 +1,77 @@
+mod support;
+
+use rustmine::nethernet::codec::ParsedDatagram;
+use rustmine::nethernet::message::SignalKind;
+use std::time::Duration;
+use support::{FakeBackend, FakeClient, TestRouter};
+
+#[tokio::test]
+async fn one_request_gets_one_pong_per_reachable_backend_from_distinct_ports() {
+    let b1 = FakeBackend::start(1).await;
+    let b2 = FakeBackend::start(2).await;
+    let router = TestRouter::start(&[&b1, &b2]).await;
+    router.wait_for_network_ids(&[1, 2]).await;
+
+    let client = FakeClient::start().await;
+    let pongs = client.request(router.addr).await;
+
+    assert_eq!(pongs.len(), 2);
+    let ids: Vec<u64> = pongs
+        .iter()
+        .filter_map(|(_, packet)| match packet {
+            ParsedDatagram::Response { sender_id, .. } => Some(*sender_id),
+            _ => None,
+        })
+        .collect();
+    assert!(ids.contains(&1) && ids.contains(&2));
+    assert_ne!(pongs[0].0.port(), pongs[1].0.port());
+}
+
+#[tokio::test]
+async fn unreachable_backend_is_not_advertised() {
+    let b1 = FakeBackend::start(1).await;
+    let router = TestRouter::start(&[&b1]).await;
+    router.wait_for_network_ids(&[1]).await;
+
+    b1.stop().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let client = FakeClient::start().await;
+    assert!(client.request(router.addr).await.is_empty());
+}
+
+#[tokio::test]
+async fn signaling_sent_to_7551_is_routed_by_network_id() {
+    let b1 = FakeBackend::start(1).await;
+    let router = TestRouter::start(&[&b1]).await;
+    router.wait_for_network_ids(&[1]).await;
+
+    let client = FakeClient::start().await;
+    client.send_connect_request(router.addr, 1).await;
+
+    let (_, packet) = client.recv_datagram().await;
+    match packet {
+        ParsedDatagram::Message {
+            sender_id: 1,
+            recipient_id,
+            signal,
+        } => {
+            assert_eq!(recipient_id, client.network_id());
+            assert_eq!(signal.kind, SignalKind::ConnectResponse);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn malformed_datagram_is_ignored() {
+    let b1 = FakeBackend::start(1).await;
+    let router = TestRouter::start(&[&b1]).await;
+    router.wait_for_network_ids(&[1]).await;
+
+    let junk = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    junk.send_to(&[0, 1, 2], router.addr).await.unwrap();
+
+    let client = FakeClient::start().await;
+    assert_eq!(client.request(router.addr).await.len(), 1);
+}

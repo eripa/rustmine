@@ -81,12 +81,12 @@ impl ConnectorHandle {
     }
 
     /// Whether the backend answered within `unreachable_after`.
-    pub async fn is_reachable(&self, now: Instant, cfg: &ConnectorConfig) -> bool {
+    pub async fn is_reachable(&self, now: Instant, unreachable_after: Duration) -> bool {
         self.state
             .read()
             .await
             .last_seen
-            .is_some_and(|seen| now.saturating_duration_since(seen) <= cfg.unreachable_after)
+            .is_some_and(|seen| now.saturating_duration_since(seen) <= unreachable_after)
     }
 }
 
