@@ -244,36 +244,39 @@ datagrams** for discovery responses and all signaling messages.
 One Rust crate with a library and a binary, so router logic is testable
 in-process.
 
-Config is TOML, loaded from `--config` or `RUSTMINE_CONFIG` (default
-`/etc/rustmine/config.toml`). Environment variables override scalar settings.
+Config is YAML, loaded from `--config` or `RUSTMINE_CONFIG` (default
+`/etc/rustmine/config.yaml`). Environment variables override scalar settings.
 Unknown keys are errors, so typos fail at startup.
 
-```toml
-listen = "0.0.0.0:7551"
-status_listen = "127.0.0.1:9101"
-probe_interval = "1s"
-unreachable_after = "3s"
-client_ttl = "5m"
-log_format = "json"           # or "pretty"
+```yaml
+listen: "0.0.0.0:7551"
+status_listen: "127.0.0.1:9101"
+probe_interval: "1s"
+unreachable_after: "3s"
+client_ttl: "5m"
+log_format: json           # or "pretty"
 
-[docker]
-enabled = true
-socket = "/var/run/docker.sock"
-labels = ["rustmine.enable=true", "manymine.enable=true"]
-interval = "2s"
-network = "minecraft"         # preferred Docker network; optional
-port = 7551
-name_label = "rustmine.name"
-port_label = "rustmine.port"
+docker:
+  enabled: true
+  socket: /var/run/docker.sock
+  labels:
+    - rustmine.enable=true
+    - manymine.enable=true
+  interval: "2s"
+  network: minecraft       # preferred Docker network; optional
+  port: 7551
+  name_label: rustmine.name
+  port_label: rustmine.port
 
 # A static backend is a distinct UDP 7551 listener, never this router.
 # This example is a bridge-networked BDS; see §9.1.
-[[static]]
-name = "dev-world"
-address = "172.18.0.4:7551"
+static:
+  - name: dev-world
+    address: "172.18.0.4:7551"
 
-[kubernetes]                  # accepted but rejected with a clear error in v1
-enabled = false
+# Accepted but rejected with a clear error in v1.
+kubernetes:
+  enabled: false
 ```
 
 CLI:
@@ -285,9 +288,10 @@ CLI:
 - `rustmine show-backends` — one-shot provider reconcile and print the result
   (Docker/static only), for debugging.
 
-Calls made here: TOML, `clap` derive, `tokio`, `tracing`, `serde`, `bollard`,
-`aes` + `hmac` + `sha2` (no OpenSSL), and a small `axum` status server.
-Package name and binary name: `rustmine`.
+Calls made here: YAML via `serde_yaml_ng` (a maintained serde fork), `clap`
+derive, `tokio`, `tracing`, `serde`, `bollard`, `aes` + `hmac` + `sha2` (no
+OpenSSL), and a small `axum` status server. Package name and binary name:
+`rustmine`.
 
 ### 8.2 Backend model and provider interface
 
@@ -537,7 +541,7 @@ services:
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./rustmine.toml:/config/rustmine.toml:ro
+      - ./rustmine.yaml:/config/rustmine.yaml:ro
     restart: unless-stopped
 
   world-a:
@@ -599,12 +603,12 @@ services.rustmine = {
     listen = "0.0.0.0:7551";
     status_listen = "127.0.0.1:9101";
     docker.enabled = true;
-    static = [ { name = "dev"; address = "127.0.0.1:7551"; } ];
+    static = [ { name = "dev"; address = "172.18.0.4:7551"; } ];
   };
 };
 ```
 
-The module renders `settings` to TOML with `pkgs.formats.toml`, runs
+The module renders `settings` to YAML with `pkgs.formats.yaml`, runs
 `rustmine run --config <generated>`, uses host networking (systemd default),
 orders after `docker.service` when the Docker provider is enabled, and adds
 UDP 7551 to the firewall when `openFirewall` is true. Hardening: `NoNewPrivileges`,
@@ -624,7 +628,7 @@ optional at compile time. v1 may restrict `systems` to Linux.
 - Multi-stage build, `--locked`, release profile with LTO.
 - Runtime `gcr.io/distroless/cc-debian12:nonroot`.
 - `EXPOSE 7551/udp` and `9101/tcp`.
-- Entrypoint reads `/config/rustmine.toml` by default.
+- Entrypoint reads `/config/rustmine.yaml` by default.
 - Multi-arch manifest for `linux/amd64` and `linux/arm64`.
 - Health check uses `rustmine healthcheck` (no shell or curl in the image).
 
