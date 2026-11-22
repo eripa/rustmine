@@ -2,12 +2,11 @@
 
 use anyhow::Result;
 use clap::Parser;
+use rustmine::app::App;
 use rustmine::cli::{Cli, Command};
 use rustmine::config::Config;
 use rustmine::logging::init_logging;
-use rustmine::status::{Counters, StatusState, spawn_status_server};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -33,12 +32,8 @@ fn run(config_path: PathBuf) -> Result<()> {
         .build()?;
 
     runtime.block_on(async move {
-        let counters = Arc::new(Counters::default());
-        let status = StatusState::new(config.listen, counters);
-        let _status_task = spawn_status_server(config.status_listen, status)?;
-
-        wait_for_shutdown().await;
-        Ok::<(), anyhow::Error>(())
+        let app = App::build(config)?;
+        app.run(wait_for_shutdown()).await
     })
 }
 

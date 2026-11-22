@@ -1,7 +1,10 @@
+mod support;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rustmine::status::{Counters, StatusState, status_router};
 use std::sync::Arc;
+use support::{FakeBackend, FakeClient, TestRouter};
 use tower::ServiceExt;
 
 fn state(ready: bool) -> StatusState {
@@ -51,4 +54,18 @@ async fn status_json_has_version_listen_and_counters() {
     assert_eq!(json["listen"], "0.0.0.0:7551");
     assert!(json["counters"]["discovery_requests"].is_number());
     assert!(json["backends"].is_array());
+}
+
+#[tokio::test]
+async fn status_lists_backends_and_counters_after_discovery() {
+    let b1 = FakeBackend::start(1).await;
+    let router = TestRouter::start(&[&b1]).await;
+    router.wait_for_network_ids(&[1]).await;
+
+    let client = FakeClient::start().await;
+    assert_eq!(client.request(router.addr).await.len(), 1);
+
+    let json = router.status_json().await;
+    assert_eq!(json["backends"].as_array().unwrap().len(), 1);
+    assert!(json["counters"]["responses_sent"].as_u64().unwrap() >= 1);
 }

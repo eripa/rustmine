@@ -1,0 +1,357 @@
+//! Application assembly: providers, connectors, discovery, status, shutdown.
+
+use crate::backend::connector::{
+    ConnectorCommand, ConnectorConfig, ConnectorHandle, NetworkIndex, spawn_connector,
+};
+use crate::backend::docker::DockerProvider;
+use crate::backend::registry::{ReconcileOutcome, Registry};
+use crate::backend::spec::{BackendProvider, BackendSpec};
+use crate::backend::static_list::StaticProvider;
+use crate::config::Config;
+use crate::router::client_table::ClientTable;
+use crate::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
+use crate::status::{BackendStatus, Counters, ProviderStatus, StatusState, spawn_status_server};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{RwLock, watch};
+use tokio::time::interval;
+
+/// Default per-source discovery request rate.
+const DISCOVERY_RATE_PER_SEC: u32 = 20;
+/// Default per-source discovery burst.
+const DISCOVERY_BURST: u32 = 40;
+/// Maximum clients tracked for relay.
+const CLIENT_TABLE_CAPACITY: usize = 4096;
+/// Client table cleanup period.
+const CLEANUP_PERIOD: Duration = Duration::from_secs(30);
+
+/// The assembled router.
+pub struct App {
+    config: Config,
+    shared: Shared,
+    discovery: DiscoveryHandle,
+    providers: Vec<ProviderRuntime>,
+}
+
+struct ProviderRuntime {
+    provider: Box<dyn BackendProvider>,
+    interval: Option<Duration>,
+}
+
+#[derive(Clone)]
+struct Shared {
+    clients: Arc<ClientTable>,
+    index: NetworkIndex,
+    connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    specs: Arc<RwLock<HashMap<String, BackendSpec>>>,
+    counters: Arc<Counters>,
+    status: StatusState,
+    connector_cfg: ConnectorConfig,
+    registry: Arc<Mutex<Registry>>,
+    reconciled: Arc<Mutex<HashSet<String>>>,
+    provider_names: Arc<Vec<String>>,
+}
+
+impl App {
+    /// Bind the listeners and prepare providers.
+    pub fn build(config: Config) -> anyhow::Result<App> {
+        let counters = Arc::new(Counters::default());
+        let clients = Arc::new(ClientTable::new(config.client_ttl, CLIENT_TABLE_CAPACITY));
+        let index: NetworkIndex = Arc::new(RwLock::new(HashMap::new()));
+        let connectors = Arc::new(RwLock::new(HashMap::new()));
+        let specs = Arc::new(RwLock::new(HashMap::new()));
+
+        let connector_cfg = ConnectorConfig {
+            probe_interval: config.probe_interval,
+            unreachable_after: config.unreachable_after,
+            advertise_address: config.advertise_address,
+        };
+
+        let discovery = spawn_discovery_listener(
+            DiscoveryConfig {
+                listen: config.listen,
+                rate_limit_per_sec: DISCOVERY_RATE_PER_SEC,
+                rate_limit_burst: DISCOVERY_BURST,
+                unreachable_after: config.unreachable_after,
+            },
+            Arc::clone(&connectors),
+            Arc::clone(&index),
+            Arc::clone(&counters),
+        )?;
+
+        let status = StatusState::new(config.listen, Arc::clone(&counters));
+        let (providers, provider_names) = build_providers(&config)?;
+
+        let shared = Shared {
+            clients,
+            index,
+            connectors,
+            specs,
+            counters,
+            status,
+            connector_cfg,
+            registry: Arc::new(Mutex::new(Registry::new())),
+            reconciled: Arc::new(Mutex::new(HashSet::new())),
+            provider_names: Arc::new(provider_names),
+        };
+
+        Ok(App {
+            config,
+            shared,
+            discovery,
+            providers,
+        })
+    }
+
+    /// Serve until `shutdown` resolves, then stop every task.
+    pub async fn run(self, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {
+        let status_task =
+            spawn_status_server(self.config.status_listen, self.shared.status.clone())?;
+        let (stop, stop_rx) = watch::channel(false);
+
+        let mut provider_tasks = Vec::new();
+        for runtime in self.providers {
+            let shared = self.shared.clone();
+            let mut stop_rx = stop_rx.clone();
+            provider_tasks.push(tokio::spawn(async move {
+                run_provider(runtime, shared, &mut stop_rx).await;
+            }));
+        }
+
+        let cleanup_task = {
+            let clients = Arc::clone(&self.shared.clients);
+            let mut stop_rx = stop_rx.clone();
+            tokio::spawn(async move {
+                let mut ticker = interval(CLEANUP_PERIOD);
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick() => clients.cleanup(Instant::now()),
+                        _ = stop_rx.changed() => break,
+                    }
+                }
+            })
+        };
+
+        shutdown.await;
+        let _ = stop.send(true);
+
+        let handles: Vec<ConnectorHandle> = self
+            .shared
+            .connectors
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect();
+        for handle in handles {
+            let _ = handle.tx.send(ConnectorCommand::Shutdown).await;
+        }
+        let _ = self.discovery.shutdown.send(true);
+
+        for task in provider_tasks {
+            let _ = task.await;
+        }
+        cleanup_task.abort();
+        status_task.abort();
+
+        Ok(())
+    }
+}
+
+/// Build one provider per enabled source, static first.
+fn build_providers(config: &Config) -> anyhow::Result<(Vec<ProviderRuntime>, Vec<String>)> {
+    let static_specs = config
+        .static_backends
+        .iter()
+        .map(|backend| BackendSpec {
+            provider: "static".to_string(),
+            id: backend.name.clone(),
+            name: backend.name.clone(),
+            address: backend.address.clone(),
+        })
+        .collect();
+
+    let mut providers = vec![ProviderRuntime {
+        provider: Box::new(StaticProvider::new(static_specs)),
+        interval: None,
+    }];
+    let mut names = vec!["static".to_string()];
+
+    if config.docker.enabled {
+        providers.push(ProviderRuntime {
+            provider: Box::new(DockerProvider::new(config.docker.clone())?),
+            interval: Some(config.docker.interval),
+        });
+        names.push("docker".to_string());
+    }
+
+    Ok((providers, names))
+}
+
+async fn run_provider(
+    mut runtime: ProviderRuntime,
+    shared: Shared,
+    stop: &mut watch::Receiver<bool>,
+) {
+    match runtime.interval {
+        None => reconcile_once(runtime.provider.as_mut(), &shared).await,
+        Some(period) => {
+            let mut ticker = interval(period);
+            loop {
+                tokio::select! {
+                    _ = ticker.tick() => reconcile_once(runtime.provider.as_mut(), &shared).await,
+                    _ = stop.changed() => break,
+                }
+            }
+        }
+    }
+}
+
+async fn reconcile_once(provider: &mut dyn BackendProvider, shared: &Shared) {
+    let name = provider.name();
+
+    match provider.reconcile().await {
+        Ok(specs) => {
+            let outcome = shared
+                .registry
+                .lock()
+                .expect("registry lock poisoned")
+                .reconcile(name, specs);
+            apply_outcome(shared, &outcome).await;
+            shared
+                .reconciled
+                .lock()
+                .expect("reconciled lock poisoned")
+                .insert(name.to_string());
+        }
+        Err(error) => {
+            tracing::warn!(
+                provider = name,
+                %error,
+                "provider reconcile failed; keeping the last good set"
+            );
+        }
+    }
+
+    refresh_status(shared).await;
+}
+
+async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
+    for spec in &outcome.removed {
+        let key = backend_key(spec);
+        let previous = shared.connectors.write().await.remove(&key);
+        if let Some(previous) = previous {
+            let _ = previous.tx.send(ConnectorCommand::Shutdown).await;
+        }
+        shared.specs.write().await.remove(&key);
+    }
+
+    for spec in outcome.added.iter().chain(outcome.updated.iter()) {
+        let key = backend_key(spec);
+
+        let previous = shared.connectors.write().await.remove(&key);
+        if let Some(previous) = previous {
+            let _ = previous.tx.send(ConnectorCommand::Shutdown).await;
+        }
+
+        match spawn_connector(
+            spec.clone(),
+            shared.connector_cfg.clone(),
+            Arc::clone(&shared.clients),
+            Arc::clone(&shared.index),
+            Arc::clone(&shared.counters),
+        ) {
+            Ok(handle) => {
+                shared.connectors.write().await.insert(key.clone(), handle);
+                shared.specs.write().await.insert(key, spec.clone());
+            }
+            Err(error) => {
+                tracing::warn!(
+                    backend = %spec.address,
+                    %error,
+                    "could not start connector for backend"
+                );
+                shared.specs.write().await.remove(&key);
+            }
+        }
+    }
+}
+
+async fn refresh_status(shared: &Shared) {
+    let now = Instant::now();
+    let specs = shared.specs.read().await.clone();
+    let connectors = shared.connectors.read().await.clone();
+    let backends = collect_backends(
+        &specs,
+        &connectors,
+        shared.connector_cfg.unreachable_after,
+        now,
+    )
+    .await;
+
+    let reconciled = shared
+        .reconciled
+        .lock()
+        .expect("reconciled lock poisoned")
+        .clone();
+
+    let providers = shared
+        .provider_names
+        .iter()
+        .map(|name| ProviderStatus {
+            name: name.clone(),
+            ok: reconciled.contains(name),
+            backends: backends
+                .iter()
+                .filter(|backend| &backend.provider == name)
+                .count(),
+        })
+        .collect();
+
+    let ready = shared
+        .provider_names
+        .iter()
+        .all(|name| reconciled.contains(name));
+
+    shared.status.set_providers(providers);
+    shared.status.set_backends(backends);
+    shared.status.set_ready(ready);
+}
+
+/// Snapshot every connector for `/status`.
+pub async fn collect_backends(
+    specs: &HashMap<String, BackendSpec>,
+    connectors: &HashMap<String, ConnectorHandle>,
+    unreachable_after: Duration,
+    now: Instant,
+) -> Vec<BackendStatus> {
+    let mut backends = Vec::with_capacity(specs.len());
+
+    for (key, spec) in specs {
+        let Some(handle) = connectors.get(key) else {
+            continue;
+        };
+        let state = handle.state().read().await.clone();
+
+        backends.push(BackendStatus {
+            name: spec.name.clone(),
+            provider: spec.provider.clone(),
+            address: spec.address.clone(),
+            network_id: state.network_id.map(|id| id.to_string()),
+            reachable: handle.is_reachable(now, unreachable_after).await,
+            last_seen_ms: state
+                .last_seen
+                .map(|seen| now.saturating_duration_since(seen).as_millis() as u64),
+            advertisement: None,
+        });
+    }
+
+    backends.sort_by(|left, right| left.name.cmp(&right.name));
+    backends
+}
+
+fn backend_key(spec: &BackendSpec) -> String {
+    format!("{}/{}", spec.provider, spec.id)
+}

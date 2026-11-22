@@ -19,9 +19,14 @@ use rustmine::backend::connector::{
 use rustmine::backend::spec::BackendSpec;
 use rustmine::router::client_table::ClientTable;
 use rustmine::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
-use rustmine::status::Counters;
+use rustmine::status::{Counters, StatusState, status_router};
 use std::collections::HashMap;
+use std::time::Instant;
 use tokio::sync::RwLock;
+
+use axum::body::Body;
+use axum::http::Request;
+use tower::ServiceExt;
 
 /// The 69-byte v7 advertisement used by every fixture.
 pub const V7_ADVERTISEMENT_HEX: &str = "0712707269736d6172696e652d6861726e657373a22207312e32362e35310d426564726f636b206c6576656c00140000000001103161633565343831393932633235613008";
@@ -183,7 +188,9 @@ pub struct TestRouter {
     /// The shared counters.
     pub counters: Arc<Counters>,
     connectors: Arc<RwLock<HashMap<String, ConnectorHandle>>>,
+    specs: HashMap<String, BackendSpec>,
     index: NetworkIndex,
+    unreachable_after: Duration,
     discovery: DiscoveryHandle,
 }
 
@@ -202,6 +209,7 @@ impl TestRouter {
             advertise_address: Some("127.0.0.1".parse().unwrap()),
         };
 
+        let mut specs = HashMap::new();
         for backend in backends {
             let spec = BackendSpec {
                 provider: "static".to_string(),
@@ -210,13 +218,14 @@ impl TestRouter {
                 address: backend.addr().to_string(),
             };
             let handle = spawn_connector(
-                spec,
+                spec.clone(),
                 connector_cfg.clone(),
                 Arc::clone(&clients),
                 Arc::clone(&index),
                 Arc::clone(&counters),
             )
             .expect("connector starts");
+            specs.insert(handle.key.clone(), spec);
             connectors.write().await.insert(handle.key.clone(), handle);
         }
 
@@ -238,7 +247,9 @@ impl TestRouter {
             clients,
             counters,
             connectors,
+            specs,
             index,
+            unreachable_after: connector_cfg.unreachable_after,
             discovery,
         }
     }
@@ -256,5 +267,30 @@ impl TestRouter {
         })
         .await
         .expect("backends did not report network IDs");
+    }
+
+    /// Fetch `/status` the way an operator would.
+    pub async fn status_json(&self) -> serde_json::Value {
+        let state = StatusState::new(self.addr, Arc::clone(&self.counters));
+        state.set_ready(true);
+
+        let connectors = self.connectors.read().await.clone();
+        let backends = rustmine::app::collect_backends(
+            &self.specs,
+            &connectors,
+            self.unreachable_after,
+            Instant::now(),
+        )
+        .await;
+        state.set_backends(backends);
+
+        let response = status_router(state)
+            .oneshot(Request::get("/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
     }
 }
