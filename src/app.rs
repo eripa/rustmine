@@ -296,7 +296,7 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
     for spec in outcome.added.iter().chain(outcome.updated.iter()) {
         let key = backend_key(spec);
 
-        if is_self_referential(&spec.address, shared.listen) {
+        if refuses_self_reference(spec, shared.listen) {
             tracing::error!(
                 backend = %spec.address,
                 "static backend points at this router; refusing to probe it"
@@ -406,6 +406,17 @@ pub async fn collect_backends(
     backends
 }
 
+/// True when a provider's entry must be refused because it names the router.
+///
+/// Only static entries are refused. `Config::validate` already rejects them as a
+/// configuration error, and a Docker backend may legitimately sit on an address
+/// the router's network namespace treats as local: under Docker Desktop's host
+/// networking every bridge address is bound to the VM's namespace, so the bind
+/// probe in [`is_self_referential`] cannot tell a world from the router there.
+fn refuses_self_reference(spec: &BackendSpec, listen: SocketAddr) -> bool {
+    spec.provider == "static" && is_self_referential(&spec.address, listen)
+}
+
 fn backend_key(spec: &BackendSpec) -> String {
     format!("{}/{}", spec.provider, spec.id)
 }
@@ -443,5 +454,27 @@ mod tests {
         assert!(is_self_referential("127.0.0.2:7551", listen));
         assert!(!is_self_referential("127.0.0.2:7552", listen));
         assert!(!is_self_referential("192.0.2.10:7551", listen));
+    }
+
+    #[test]
+    fn only_static_entries_are_refused_as_self_referential() {
+        let listen: SocketAddr = "0.0.0.0:7551".parse().unwrap();
+        let discovered = BackendSpec {
+            provider: "docker".to_string(),
+            id: "abc".to_string(),
+            name: "world-a".to_string(),
+            address: "127.0.0.2:7551".to_string(),
+        };
+
+        assert!(
+            !refuses_self_reference(&discovered, listen),
+            "a discovered backend on a locally bound address must still be probed"
+        );
+
+        let configured = BackendSpec {
+            provider: "static".to_string(),
+            ..discovered
+        };
+        assert!(refuses_self_reference(&configured, listen));
     }
 }
