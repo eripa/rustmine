@@ -54,7 +54,7 @@ pub struct CounterSnapshot {
 pub struct ProviderStatus {
     /// Provider name (`docker`, `static`, `kubernetes`).
     pub name: String,
-    /// Whether the last reconcile succeeded.
+    /// Whether the provider has reconciled at least once.
     pub ok: bool,
     /// Backends the provider last reported.
     pub backends: usize,

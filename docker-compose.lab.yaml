@@ -9,6 +9,9 @@ services:
     build:
       context: .
     network_mode: host
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     # The image runs as nonroot; the mounted socket is root:<docker-gid> 660.
     group_add:
       - "${DOCKER_GID:?set DOCKER_GID from stat -c %g /var/run/docker.sock}"

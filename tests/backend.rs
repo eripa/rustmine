@@ -38,3 +38,16 @@ async fn static_provider_returns_configured_backends() {
     assert_eq!(specs.len(), 1);
     assert_eq!(specs[0].name, "dev");
 }
+
+#[tokio::test]
+async fn list_backends_reconciles_the_static_configuration() {
+    let config = rustmine::config::Config::from_yaml(
+        "static:\n  - name: dev\n    address: \"172.18.0.4:7551\"\n",
+    )
+    .unwrap();
+
+    let backends = rustmine::app::list_backends(&config).await.unwrap();
+    assert_eq!(backends.len(), 1);
+    assert_eq!(backends[0].name, "dev");
+    assert_eq!(backends[0].address, "172.18.0.4:7551");
+}

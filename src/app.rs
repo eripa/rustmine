@@ -13,6 +13,7 @@ use crate::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery
 use crate::status::{BackendStatus, Counters, ProviderStatus, StatusState, spawn_status_server};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, watch};
@@ -26,6 +27,8 @@ const DISCOVERY_BURST: u32 = 40;
 const CLIENT_TABLE_CAPACITY: usize = 4096;
 /// Client table cleanup period.
 const CLEANUP_PERIOD: Duration = Duration::from_secs(30);
+/// Status snapshot refresh period.
+const STATUS_REFRESH_PERIOD: Duration = Duration::from_secs(1);
 
 /// The assembled router.
 pub struct App {
@@ -49,6 +52,7 @@ struct Shared {
     counters: Arc<Counters>,
     status: StatusState,
     connector_cfg: ConnectorConfig,
+    listen: SocketAddr,
     registry: Arc<Mutex<Registry>>,
     reconciled: Arc<Mutex<HashSet<String>>>,
     provider_names: Arc<Vec<String>>,
@@ -92,6 +96,7 @@ impl App {
             counters,
             status,
             connector_cfg,
+            listen: config.listen,
             registry: Arc::new(Mutex::new(Registry::new())),
             reconciled: Arc::new(Mutex::new(HashSet::new())),
             provider_names: Arc::new(provider_names),
@@ -134,6 +139,22 @@ impl App {
             })
         };
 
+        // Static-only configurations reconcile once, so without a ticker the
+        // snapshot would never show a probe result.
+        let status_refresh_task = {
+            let shared = self.shared.clone();
+            let mut stop_rx = stop_rx.clone();
+            tokio::spawn(async move {
+                let mut ticker = interval(STATUS_REFRESH_PERIOD);
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick() => refresh_status(&shared).await,
+                        _ = stop_rx.changed() => break,
+                    }
+                }
+            })
+        };
+
         shutdown.await;
         let _ = stop.send(true);
 
@@ -154,10 +175,33 @@ impl App {
             let _ = task.await;
         }
         cleanup_task.abort();
+        status_refresh_task.abort();
         status_task.abort();
 
         Ok(())
     }
+}
+
+/// Reconcile every enabled provider once and return the union.
+///
+/// Used by `rustmine show-backends`; it starts no connectors and no listeners.
+pub async fn list_backends(config: &Config) -> anyhow::Result<Vec<BackendSpec>> {
+    let (mut providers, _) = build_providers(config)?;
+    let mut registry = Registry::new();
+
+    for runtime in &mut providers {
+        let name = runtime.provider.name();
+        match runtime.provider.reconcile().await {
+            Ok(specs) => {
+                registry.reconcile(name, specs);
+            }
+            Err(error) => {
+                tracing::warn!(provider = name, %error, "provider reconcile failed");
+            }
+        }
+    }
+
+    Ok(registry.all())
 }
 
 /// Build one provider per enabled source, static first.
@@ -246,10 +290,20 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
             let _ = previous.tx.send(ConnectorCommand::Shutdown).await;
         }
         shared.specs.write().await.remove(&key);
+        shared.index.write().await.retain(|_, owner| owner != &key);
     }
 
     for spec in outcome.added.iter().chain(outcome.updated.iter()) {
         let key = backend_key(spec);
+
+        if is_self_referential(&spec.address, shared.listen) {
+            tracing::error!(
+                backend = %spec.address,
+                "static backend points at this router; refusing to probe it"
+            );
+            shared.specs.write().await.remove(&key);
+            continue;
+        }
 
         let previous = shared.connectors.write().await.remove(&key);
         if let Some(previous) = previous {
@@ -354,4 +408,40 @@ pub async fn collect_backends(
 
 fn backend_key(spec: &BackendSpec) -> String {
     format!("{}/{}", spec.provider, spec.id)
+}
+
+/// True when `address` names this host on the router's own listening port.
+///
+/// Binding a socket to an address only succeeds when the address is assigned
+/// locally, which catches LAN aliases and hostnames a string comparison cannot.
+fn is_self_referential(address: &str, listen: SocketAddr) -> bool {
+    use std::net::ToSocketAddrs;
+
+    let resolved = address.parse::<SocketAddr>().ok().or_else(|| {
+        address
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut addrs| addrs.next())
+    });
+
+    let Some(addr) = resolved else { return false };
+    if addr.port() != listen.port() {
+        return false;
+    }
+
+    std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_reference_is_detected_for_local_addresses_on_the_listen_port() {
+        let listen: SocketAddr = "0.0.0.0:7551".parse().unwrap();
+
+        assert!(is_self_referential("127.0.0.2:7551", listen));
+        assert!(!is_self_referential("127.0.0.2:7552", listen));
+        assert!(!is_self_referential("192.0.2.10:7551", listen));
+    }
 }

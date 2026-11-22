@@ -18,8 +18,22 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Run => run(cli.config),
-        Command::Healthcheck { .. } => Ok(()),
-        Command::ShowBackends => Ok(()),
+        Command::Healthcheck { url } => {
+            rustmine::healthcheck::check(&url)?;
+            println!("healthy");
+            Ok(())
+        }
+        Command::ShowBackends => {
+            let config = Config::load(&cli.config)?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let backends = runtime.block_on(rustmine::app::list_backends(&config))?;
+            for spec in backends {
+                println!("{}\t{}\t{}", spec.provider, spec.name, spec.address);
+            }
+            Ok(())
+        }
     }
 }
 

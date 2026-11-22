@@ -2,12 +2,13 @@ mod support;
 
 use rustmine::backend::connector::{ConnectorConfig, spawn_connector};
 use rustmine::backend::spec::BackendSpec;
+use rustmine::nethernet::codec::encode_response;
 use rustmine::router::client_table::ClientTable;
 use rustmine::status::Counters;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use support::FakeBackend;
+use support::{FakeBackend, v7_advertisement};
 use tokio::sync::RwLock;
 
 #[test]
@@ -70,6 +71,53 @@ async fn connector_probes_backend_and_relays_backend_message_to_client() {
         .unwrap()
         .unwrap();
     assert!(n > 0);
+}
+
+#[tokio::test]
+async fn connector_ignores_a_discovery_response_from_a_stranger() {
+    let backend = FakeBackend::start(9).await;
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "dev".into(),
+            name: "dev".into(),
+            address: backend.addr().to_string(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        Arc::new(ClientTable::new(Duration::from_secs(60), 16)),
+        Arc::new(RwLock::new(HashMap::new())),
+        Arc::new(Counters::default()),
+    )
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.state().read().await.network_id == Some(9) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // A third party mints a valid response for the connector's own socket.
+    // The real backend is stopped first so nothing can restore the identity.
+    backend.stop().await;
+    let stranger = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let forged = encode_response(0xdead_beef, &v7_advertisement());
+    stranger.send_to(&forged, handle.addr).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        handle.state().read().await.network_id,
+        Some(9),
+        "a response from any source must not replace the backend's identity"
+    );
 }
 
 #[tokio::test]

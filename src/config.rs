@@ -158,11 +158,29 @@ impl Config {
             );
         }
 
+        if self.probe_interval.is_zero() {
+            bail!("probe_interval must be greater than zero");
+        }
+        if self.docker.interval.is_zero() {
+            bail!("docker.interval must be greater than zero");
+        }
+        if self.client_ttl.is_zero() {
+            bail!("client_ttl must be greater than zero");
+        }
+        if self.unreachable_after < self.probe_interval {
+            bail!(
+                "unreachable_after ({:?}) must be at least probe_interval ({:?})",
+                self.unreachable_after,
+                self.probe_interval
+            );
+        }
+
         if self.kubernetes.enabled {
             bail!("the Kubernetes provider is not implemented in this milestone");
         }
 
         for backend in &self.static_backends {
+            static_backend_target(backend)?;
             if static_backend_points_at_router(backend, self.listen) {
                 bail!(
                     "static backend '{}' points at the router itself ({}); \
@@ -177,24 +195,57 @@ impl Config {
     }
 }
 
+/// Split a static address into host and port, rejecting malformed entries.
+fn static_backend_target(backend: &StaticBackend) -> anyhow::Result<(String, u16)> {
+    let (host, port) = backend.address.rsplit_once(':').ok_or_else(|| {
+        anyhow::anyhow!(
+            "static backend '{}' address '{}' must be host:port",
+            backend.name,
+            backend.address
+        )
+    })?;
+
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "static backend '{}' address '{}' must be host:port with a valid port",
+                backend.name,
+                backend.address
+            )
+        })?;
+
+    Ok((host.to_string(), port))
+}
+
 /// True when a static entry is the router's own listener.
 fn static_backend_points_at_router(backend: &StaticBackend, listen: SocketAddr) -> bool {
-    let Some((host, port)) = backend.address.rsplit_once(':') else {
+    let Ok((host, port)) = static_backend_target(backend) else {
         return false;
     };
-    let Ok(port) = port.parse::<u16>() else {
-        return false;
-    };
-    if port != listen.port() {
-        return false;
+
+    port == listen.port() && (local_host(&host) || router_host(&host, listen))
+}
+
+/// Loopback, unspecified, and `localhost` all name the router's own host.
+fn local_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
     }
+}
 
-    let loopback_host = matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0");
-    let router_host = host
-        .parse::<IpAddr>()
-        .is_ok_and(|ip| !ip.is_unspecified() && ip == listen.ip());
+/// True when the host is a specific address the router listens on.
+fn router_host(host: &str, listen: SocketAddr) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
 
-    loopback_host || router_host
+    host.parse::<IpAddr>()
+        .is_ok_and(|ip| !ip.is_unspecified() && ip == listen.ip())
 }
 
 fn default_listen() -> SocketAddr {

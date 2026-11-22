@@ -1,5 +1,6 @@
-use rustmine::backend::docker::spec_from_inspect;
+use rustmine::backend::docker::{resolve_inspect, spec_from_inspect};
 use rustmine::config::DockerConfig;
+use std::collections::HashMap;
 
 fn inspect(json: &str) -> bollard::models::ContainerInspectResponse {
     serde_json::from_str(json).unwrap()
@@ -55,4 +56,23 @@ fn mapping_skips_host_network_and_unlabelled_containers() {
       "Config":{"Labels":{}},"NetworkSettings":{"Networks":{"bridge":{"IPAddress":"172.17.0.2"}}}}"#,
     );
     assert!(spec_from_inspect(&plain, &cfg).is_none());
+}
+
+#[test]
+fn an_inspect_failure_keeps_the_last_good_spec() {
+    let cfg = DockerConfig::default();
+    let info = inspect(
+        r#"{"Id":"abc","Name":"/world-a","State":{"Status":"running"},
+      "Config":{"Labels":{"rustmine.enable":"true"}},
+      "NetworkSettings":{"Networks":{"bridge":{"IPAddress":"172.17.0.2"}}}}"#,
+    );
+
+    let mut cache = HashMap::new();
+    let first = resolve_inspect(&mut cache, "abc", Some(&info), &cfg).unwrap();
+    assert_eq!(first.address, "172.17.0.2:7551");
+
+    let cached = resolve_inspect(&mut cache, "abc", None, &cfg)
+        .expect("a failed inspect must fall back to the last good spec");
+    assert_eq!(cached.address, "172.17.0.2:7551");
+    assert_eq!(cached.name, "world-a");
 }

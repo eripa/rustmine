@@ -166,6 +166,9 @@ struct RateLimiter {
     buckets: HashMap<IpAddr, Bucket>,
 }
 
+/// Hard cap on tracked sources.
+const MAX_BUCKETS: usize = 4096;
+
 struct Bucket {
     tokens: f64,
     last: Instant,
@@ -182,14 +185,10 @@ impl RateLimiter {
     }
 
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        // Bound memory: forget sources that have been idle for a while.
-        if self.buckets.len() > 4096 {
-            let burst = self.burst;
-            let rate = self.rate;
-            self.buckets.retain(|_, bucket| {
-                let refill = now.saturating_duration_since(bucket.last).as_secs_f64() * rate;
-                bucket.tokens + refill < burst
-            });
+        // Bound both memory and per-packet work under source-address spoofing:
+        // losing the whole table costs each source at most one extra burst.
+        if self.buckets.len() >= MAX_BUCKETS && !self.buckets.contains_key(&ip) {
+            self.buckets.clear();
         }
 
         let burst = self.burst;
@@ -209,5 +208,27 @@ impl RateLimiter {
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limiter_memory_is_bounded() {
+        let mut limiter = RateLimiter::new(20, 40);
+        let now = Instant::now();
+
+        for i in 0..20_000u32 {
+            let ip = IpAddr::V4(std::net::Ipv4Addr::from(i.to_be_bytes()));
+            let _ = limiter.allow(ip, now);
+        }
+
+        assert!(
+            limiter.buckets.len() <= MAX_BUCKETS,
+            "buckets grew to {}",
+            limiter.buckets.len()
+        );
     }
 }

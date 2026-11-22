@@ -64,6 +64,35 @@ async fn signaling_sent_to_7551_is_routed_by_network_id() {
 }
 
 #[tokio::test]
+async fn signaling_sent_to_a_pongs_source_reaches_that_world() {
+    let b1 = FakeBackend::start(1).await;
+    let router = TestRouter::start(&[&b1]).await;
+    router.wait_for_network_ids(&[1]).await;
+
+    let client = FakeClient::start().await;
+    let pongs = client.request(router.addr).await;
+    let (pong_source, packet) = pongs.first().expect("one pong");
+    assert!(matches!(packet, ParsedDatagram::Response { .. }));
+
+    // The primary design: signal to the port the pong came from, not to 7551.
+    client.send_connect_request(*pong_source, 1).await;
+
+    let (from, packet) = client.recv_datagram().await;
+    assert_eq!(from, *pong_source);
+    match packet {
+        ParsedDatagram::Message {
+            sender_id: 1,
+            recipient_id,
+            signal,
+        } => {
+            assert_eq!(recipient_id, client.network_id());
+            assert_eq!(signal.kind, SignalKind::ConnectResponse);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn malformed_datagram_is_ignored() {
     let b1 = FakeBackend::start(1).await;
     let router = TestRouter::start(&[&b1]).await;

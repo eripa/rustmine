@@ -157,6 +157,26 @@ struct Actor {
     counters: Arc<Counters>,
 }
 
+/// Claim a network ID for `key`; the first claimant keeps it.
+fn claim_network_id(index: &mut HashMap<u64, String>, id: u64, key: &str) -> bool {
+    match index.get(&id) {
+        Some(existing) if existing != key => {
+            tracing::warn!(
+                network_id = id,
+                kept = %existing,
+                ignored = key,
+                "two backends report the same network ID; keeping the first"
+            );
+            false
+        }
+        Some(_) => true,
+        None => {
+            index.insert(id, key.to_string());
+            true
+        }
+    }
+}
+
 impl Actor {
     async fn run(self, mut commands: mpsc::Receiver<ConnectorCommand>) {
         let mut buf = vec![0u8; MAX_DATAGRAM];
@@ -185,13 +205,34 @@ impl Actor {
     async fn handle_datagram(&self, datagram: &[u8], src: SocketAddr) {
         match parse(datagram) {
             Ok(ParsedDatagram::Response { sender_id, .. }) => {
-                {
+                if src != self.backend_addr {
+                    self.counters
+                        .signals_dropped
+                        .fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(
+                        %src,
+                        expected = %self.backend_addr,
+                        "ignoring discovery response from an unexpected source"
+                    );
+                    return;
+                }
+
+                let previous = {
                     let mut state = self.state.write().await;
+                    let previous = state.network_id;
                     state.network_id = Some(sender_id);
                     state.last_response = Some(datagram.to_vec());
                     state.last_seen = Some(Instant::now());
+                    previous
+                };
+
+                let mut index = self.index.write().await;
+                if let Some(previous) = previous
+                    && previous != sender_id
+                {
+                    index.remove(&previous);
                 }
-                self.index.write().await.insert(sender_id, self.key.clone());
+                claim_network_id(&mut index, sender_id, &self.key);
             }
             Ok(ParsedDatagram::Message {
                 sender_id,
@@ -266,5 +307,21 @@ impl Actor {
             }
             Some(ConnectorCommand::Shutdown) | None => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_network_id_is_claimed_by_one_connector_only() {
+        let mut index = HashMap::new();
+
+        assert!(claim_network_id(&mut index, 7, "static/a"));
+        assert!(!claim_network_id(&mut index, 7, "static/b"));
+        assert_eq!(index.get(&7).map(String::as_str), Some("static/a"));
+
+        assert!(claim_network_id(&mut index, 7, "static/a"));
     }
 }

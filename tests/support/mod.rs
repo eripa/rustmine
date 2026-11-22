@@ -49,6 +49,11 @@ pub struct FakeBackend {
 impl FakeBackend {
     /// Start a fake backend answering discovery and CONNECTREQUEST.
     pub async fn start(network_id: u64) -> Self {
+        Self::start_after(network_id, Duration::ZERO).await
+    }
+
+    /// Start a fake backend that waits `delay` before answering a probe.
+    pub async fn start_after(network_id: u64, delay: Duration) -> Self {
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let addr = socket.local_addr().unwrap();
         let (shutdown, mut rx) = watch::channel(false);
@@ -67,6 +72,9 @@ impl FakeBackend {
                         match parse(&buf[..len]) {
                             Ok(ParsedDatagram::Request { sender_id }) => {
                                 recorded.lock().expect("probe log").push(sender_id);
+                                if !delay.is_zero() {
+                                    tokio::time::sleep(delay).await;
+                                }
                                 let response = encode_response(network_id, &advertisement);
                                 let _ = listening.send_to(&response, src).await;
                             }

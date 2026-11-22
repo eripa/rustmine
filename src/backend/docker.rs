@@ -6,11 +6,13 @@ use async_trait::async_trait;
 use bollard::Docker;
 use bollard::models::{ContainerInspectResponse, EndpointSettings};
 use bollard::query_parameters::ListContainersOptions;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
 /// Reconciles containers carrying an enable label into backends.
 pub struct DockerProvider {
     docker: Docker,
     cfg: DockerConfig,
+    last_good: HashMap<String, BackendSpec>,
 }
 
 impl DockerProvider {
@@ -18,7 +20,11 @@ impl DockerProvider {
     pub fn new(cfg: DockerConfig) -> anyhow::Result<Self> {
         let socket = cfg.socket.to_string_lossy();
         let docker = Docker::connect_with_unix(&socket, 30, bollard::API_DEFAULT_VERSION)?;
-        Ok(Self { docker, cfg })
+        Ok(Self {
+            docker,
+            cfg,
+            last_good: HashMap::new(),
+        })
     }
 }
 
@@ -35,21 +41,59 @@ impl BackendProvider for DockerProvider {
             .await?;
 
         let mut specs = Vec::new();
+        let mut seen = HashSet::new();
+
         for container in containers {
             let Some(id) = container.id else { continue };
+            seen.insert(id.clone());
+
             match self.docker.inspect_container(&id, None).await {
                 Ok(info) => {
-                    if let Some(spec) = spec_from_inspect(&info, &self.cfg) {
+                    if let Some(spec) =
+                        resolve_inspect(&mut self.last_good, &id, Some(&info), &self.cfg)
+                    {
                         specs.push(spec);
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(container = %id, %error, "skipping container that could not be inspected");
+                    tracing::warn!(
+                        container = %id,
+                        %error,
+                        "container inspect failed; keeping its last good spec"
+                    );
+                    if let Some(spec) = resolve_inspect(&mut self.last_good, &id, None, &self.cfg) {
+                        specs.push(spec);
+                    }
                 }
             }
         }
 
+        // A container that disappeared may not come back as the same world.
+        self.last_good.retain(|id, _| seen.contains(id));
+
         Ok(specs)
+    }
+}
+
+/// Map one inspect result, falling back to the cached spec when inspection failed.
+pub fn resolve_inspect(
+    last_good: &mut HashMap<String, BackendSpec>,
+    id: &str,
+    inspected: Option<&ContainerInspectResponse>,
+    cfg: &DockerConfig,
+) -> Option<BackendSpec> {
+    match inspected {
+        Some(info) => match spec_from_inspect(info, cfg) {
+            Some(spec) => {
+                last_good.insert(id.to_string(), spec.clone());
+                Some(spec)
+            }
+            None => {
+                last_good.remove(id);
+                None
+            }
+        },
+        None => last_good.get(id).cloned(),
     }
 }
 
@@ -80,7 +124,10 @@ pub fn spec_from_inspect(
     }
 
     let Some(ip) = network_ip(info, cfg) else {
-        tracing::debug!(container = ?info.name, "container has no bridge network address; skipping");
+        tracing::warn!(
+            container = ?info.name,
+            "container has no bridge network address; skipping (host networking cannot share 7551)"
+        );
         return None;
     };
 

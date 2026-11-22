@@ -4,6 +4,7 @@ pub mod app;
 pub mod backend;
 pub mod cli;
 pub mod config;
+pub mod healthcheck;
 pub mod logging;
 pub mod nethernet;
 pub mod router;

@@ -22,9 +22,11 @@ while :; do
     # grep exits 1 when there is no match; keep pipefail from aborting the wait.
     reachable=$(printf '%s' "$status" | grep -o '"reachable":true' | wc -l | tr -d ' ' || true)
     reachable=${reachable:-0}
-    if [ "${reachable:-0}" -ge 2 ]; then
+    ids=$(printf '%s' "$status" | grep -o '"network_id":"[0-9]*"' | sort -u | wc -l | tr -d ' ' || true)
+    ids=${ids:-0}
+    if [ "${reachable:-0}" -ge 2 ] && [ "${ids:-0}" -ge 2 ]; then
       printf '%s\n' "$status"
-      echo "lab OK: ${reachable} reachable backends"
+      echo "lab OK: ${reachable} reachable backends with ${ids} distinct network IDs"
       exit 0
     fi
   fi

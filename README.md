@@ -29,6 +29,8 @@ While running:
   reconciled at least once.
 - `GET http://127.0.0.1:9101/status` — JSON: version, listen address,
   providers, backends (network ID, reachability, last-seen age), and counters.
+  Advertisement fields are not parsed in v1, so `advertisement` is omitted; a
+  backend's identity comes from its network ID and address.
 
 The binary takes `--config` or `RUSTMINE_CONFIG` (default
 `/etc/rustmine/config.yaml`).
@@ -74,6 +76,7 @@ a startup error that names the milestone.
 
 ```bash
 docker run --network host \
+  --cap-drop=ALL --security-opt=no-new-privileges \
   --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$PWD/config/rustmine.yaml:/config/rustmine.yaml:ro" \
@@ -132,6 +135,9 @@ after `docker.service`, and applies `NoNewPrivileges`, `ProtectSystem = strict`,
 Starts `docker-compose.lab.yaml` (two `itzg/minecraft-bedrock-server` worlds on
 NetherNet with distinct UDP ranges, plus `rustmine` on host networking), then
 polls `/status` until both worlds are reachable, and prints the backend list.
+The compose file requires `DOCKER_GID` (the socket's group); the script exports
+it, and `docker compose config` needs it too:
+`export DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)`.
 
 Recorded run (BDS 1.26.66, Docker-in-Docker, 2026-11-22):
 
