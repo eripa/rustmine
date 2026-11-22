@@ -1,37 +1,37 @@
 # Two Bedrock worlds behind one rustmine router, for the LAN-discovery lab.
 #
-# rustmine runs on host networking so it sees client broadcasts on UDP 7551 and
-# can reach the worlds' bridge addresses. Each world needs its own public UDP
-# range; those ports belong to gameplay and never pass through rustmine.
+# This file runs only the worlds: `just lab` starts the router from source on the
+# host, so it owns the machine's real interfaces and sees client broadcasts on
+# UDP 7551. `just lab-container` adds docker-compose.lab-router.yaml to run the
+# router from the image instead.
+#
+# Each world needs its own public UDP range; those ports belong to gameplay and
+# never pass through rustmine. `SERVER_UDP_PORTS` carries the address clients are
+# told to use: the lab scripts fill in the machine's LAN address, and the
+# fallback is a documentation address that no client can reach.
+#
+# 2755x/udp publishes each world's discovery listener on loopback. A container
+# runtime that proxies container addresses can drop the fragmented ~1.8 KB
+# signaling offer, while its port forwarding carries it, so the lab config asks
+# the Docker provider for the published port (`published_ports`). Loopback is
+# enough because the router shares this host's network namespace.
 services:
-  rustmine:
-    image: rustmine:dev
-    build:
-      context: .
-    network_mode: host
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
-    # The image runs as nonroot; the mounted socket is root:<docker-gid> 660.
-    group_add:
-      - "${DOCKER_GID:?set DOCKER_GID from stat -c %g /var/run/docker.sock}"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./config/rustmine.lab.yaml:/config/rustmine.yaml:ro
-    restart: unless-stopped
-
   world-a:
     image: itzg/minecraft-bedrock-server:2026.11.1
     environment:
       EULA: "TRUE"
       TRANSPORT: nethernet
       SERVER_NAME: "World A"
-      SERVER_UDP_PORTS: "203.0.113.10:19489:19489"
+      SERVER_UDP_PORTS: "${LAB_ADVERTISE_IP:-203.0.113.10}:19489:19489"
+      # Recent BDS refuses every player when the allow-list is on and empty.
+      # The property is lowercase-only: `FALSE` fails startup.
+      ALLOW_LIST: "false"
     ports:
       - "19489:19489/udp"
+      - "127.0.0.1:27551:7551/udp"
     labels:
       - rustmine.enable=true
-    networks: [minecraft]
+    networks: [ minecraft ]
 
   world-b:
     image: itzg/minecraft-bedrock-server:2026.11.1
@@ -39,12 +39,14 @@ services:
       EULA: "TRUE"
       TRANSPORT: nethernet
       SERVER_NAME: "World B"
-      SERVER_UDP_PORTS: "203.0.113.10:19500:19500"
+      SERVER_UDP_PORTS: "${LAB_ADVERTISE_IP:-203.0.113.10}:19500:19500"
+      ALLOW_LIST: "false"
     ports:
       - "19500:19500/udp"
+      - "127.0.0.1:27552:7551/udp"
     labels:
       - rustmine.enable=true
-    networks: [minecraft]
+    networks: [ minecraft ]
 
 networks:
   minecraft:

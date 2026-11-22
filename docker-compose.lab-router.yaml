@@ -1,0 +1,26 @@
+# Container form of the lab router, for `just lab-container`.
+#
+# Use with the worlds: docker compose -f docker-compose.lab.yaml \
+#   -f docker-compose.lab-router.yaml up -d
+#
+# The default lab runs the router from source on the host instead (`just lab`):
+# on macOS a container lives in OrbStack's VM and cannot own the Mac's
+# interfaces, which is what LAN discovery needs.
+services:
+  rustmine:
+    image: rustmine:dev
+    build:
+      context: .
+    network_mode: host
+    cap_drop: [ ALL ]
+    security_opt:
+      - no-new-privileges:true
+    # The image runs as nonroot; the mounted socket is mode 660, so the router
+    # joins its group. Use the group a container sees — `just lab-container`
+    # fills this in with `rustmine docker-socket-gid`.
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID, for example: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro rustmine:dev docker-socket-gid}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config/rustmine.lab.yaml:/config/rustmine.yaml:ro
+    restart: unless-stopped

@@ -42,6 +42,14 @@ clippy:
 docker:
     docker build -t rustmine:dev .
 
-# Start the two-world lab and wait for both worlds to be reachable.
+# Start the two-world lab: worlds in Compose, the router from the current source.
 lab:
     ./scripts/lab-check.sh
+
+# Start the two-world lab with the router in the packaged container image.
+lab-container:
+    ./scripts/lab-container.sh
+
+# Stop the lab and remove its containers and network (discards world data).
+lab-down *args:
+    ./scripts/lab-down.sh {{args}}
