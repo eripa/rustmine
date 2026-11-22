@@ -90,6 +90,39 @@ Each world keeps its own public UDP range for gameplay
 (`SERVER_UDP_PORTS=<public-ip>:<public-port>:<local-port>`) and publishes that
 UDP port. Do not publish TCP 19132 or UDP 7551 for LAN play.
 
+## NixOS deployment
+
+The flake exposes `packages.<system>.rustmine`, `packages.<system>.default`,
+`devShells.<system>.default`, and `nixosModules.default`.
+
+```nix
+{
+  inputs.rustmine.url = "github:<owner>/rustmine";
+
+  # in a NixOS module:
+  services.rustmine = {
+    enable = true;
+    openFirewall = true;
+    settings = {
+      listen = "0.0.0.0:7551";
+      status_listen = "127.0.0.1:9101";
+      docker.enabled = true;
+      static = [ { name = "dev"; address = "172.18.0.4:7551"; } ];
+    };
+  };
+}
+```
+
+The module renders `settings` to YAML, runs on normal host networking, adds the
+service user to the `docker` group when the Docker provider is enabled, orders
+after `docker.service`, and applies `NoNewPrivileges`, `ProtectSystem = strict`,
+`PrivateTmp`, `PrivateDevices`, restricted address families and namespaces.
+
+> **Nix verification is pending.** The dev container used for this work has no
+> Nix, so `nix build .#`, `nix flake check`, and evaluating
+> `nixosModules.default` have not been run, and no `flake.lock` is committed.
+> Treat the flake as unverified until those commands pass on a Nix host.
+
 ## Two-world lab
 
 ```bash
