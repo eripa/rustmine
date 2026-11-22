@@ -93,8 +93,17 @@ async fn serve(
                     Ok(ParsedDatagram::Message { recipient_id, .. }) => {
                         forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
                     }
-                    Ok(ParsedDatagram::Response { .. }) | Err(_) => {
+                    Ok(ParsedDatagram::Response { .. }) => {
                         counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(error) => {
+                        counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                        tracing::debug!(
+                            %src,
+                            len,
+                            ?error,
+                            "ignoring a client datagram that did not parse"
+                        );
                     }
                 }
             }
@@ -145,6 +154,11 @@ async fn forward(
 
     match handle {
         Some(handle) => {
+            tracing::debug!(
+                recipient_id,
+                client = %client,
+                "forwarding a client signal to its backend"
+            );
             let _ = handle
                 .tx
                 .send(ConnectorCommand::Forward {

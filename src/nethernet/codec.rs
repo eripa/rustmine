@@ -38,8 +38,10 @@ pub enum ParsedDatagram {
         sender_id: u64,
         /// Destination network ID.
         recipient_id: u64,
-        /// Decoded signaling payload.
-        signal: Signal,
+        /// The decoded signal, or `None` when the payload is empty or not a
+        /// signal this build understands. The router relays the datagram
+        /// verbatim either way; understanding it is only needed for logging.
+        signal: Option<Signal>,
     },
 }
 
@@ -61,9 +63,6 @@ pub enum CodecError {
     /// The advertisement field is not ASCII hex.
     #[error("advertisement is not valid hex")]
     InvalidAdvertisement,
-    /// The signaling field is malformed.
-    #[error("signaling message is malformed")]
-    InvalidSignal,
 }
 
 /// Parse a datagram into the fields router logic needs.
@@ -100,8 +99,9 @@ pub fn parse(datagram: &[u8]) -> Result<ParsedDatagram, CodecError> {
         TYPE_MESSAGE => {
             let recipient_id = packet.u64()?;
             let data = packet.data_field()?;
-            let text = std::str::from_utf8(data).map_err(|_| CodecError::InvalidSignal)?;
-            let signal = Signal::parse(text).ok_or(CodecError::InvalidSignal)?;
+            // Worlds answer a rejected offer with an empty payload, and a relay
+            // must not lose messages it cannot read.
+            let signal = std::str::from_utf8(data).ok().and_then(Signal::parse);
             Ok(ParsedDatagram::Message {
                 sender_id,
                 recipient_id,

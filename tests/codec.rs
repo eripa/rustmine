@@ -55,13 +55,42 @@ fn parses_discovery_response_and_advertisement_hex() {
 }
 
 #[test]
+fn a_message_with_an_empty_payload_is_kept_as_opaque() {
+    // What a world answers a rejected offer with, byte for byte: an 80-byte
+    // datagram whose plaintext is [len][type=2][sender][reserved][recipient]
+    // [payload length 0]. Routing only needs the ids, so it must parse.
+    let mut plaintext = Vec::new();
+    plaintext.extend_from_slice(&30u16.to_le_bytes());
+    plaintext.extend_from_slice(&2u16.to_le_bytes());
+    plaintext.extend_from_slice(&7u64.to_le_bytes());
+    plaintext.extend_from_slice(&[0u8; 8]);
+    plaintext.extend_from_slice(&0x22b8u64.to_le_bytes());
+    plaintext.extend_from_slice(&0u32.to_le_bytes());
+    let datagram = rustmine::nethernet::crypto::seal(&plaintext);
+    assert_eq!(datagram.len(), 80);
+
+    match parse(&datagram).unwrap() {
+        ParsedDatagram::Message {
+            sender_id,
+            recipient_id,
+            signal,
+        } => {
+            assert_eq!(sender_id, 7);
+            assert_eq!(recipient_id, 0x22b8);
+            assert!(signal.is_none(), "an empty payload is not a signal");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
 fn parses_discovery_message() {
     let datagram = hex::decode(MESSAGE.trim()).unwrap();
     match parse(&datagram).unwrap() {
         ParsedDatagram::Message {
             sender_id,
             recipient_id,
-            signal,
+            signal: Some(signal),
         } => {
             assert_eq!(sender_id, 1);
             assert_eq!(recipient_id, 2);
@@ -85,7 +114,7 @@ fn message_roundtrip_preserves_multiline_payload() {
         ParsedDatagram::Message {
             sender_id,
             recipient_id,
-            signal: got,
+            signal: Some(got),
         } => {
             assert_eq!(sender_id, 9);
             assert_eq!(recipient_id, 10);

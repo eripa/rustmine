@@ -7,7 +7,7 @@ use crate::status::Counters;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::{RwLock, mpsc};
@@ -124,6 +124,7 @@ pub fn spawn_connector(
         clients,
         index,
         counters,
+        probe_send_failed: AtomicBool::new(false),
     };
     tokio::spawn(actor.run(commands));
 
@@ -155,6 +156,8 @@ struct Actor {
     clients: Arc<ClientTable>,
     index: NetworkIndex,
     counters: Arc<Counters>,
+    /// Set while probe sends are failing, so the first failure is logged loudly.
+    probe_send_failed: AtomicBool,
 }
 
 /// Claim a network ID for `key`; the first claimant keeps it.
@@ -191,7 +194,21 @@ impl Actor {
                 }
                 _ = ticker.tick() => {
                     let request = encode_request(PROBE_SENDER_ID);
-                    let _ = self.socket.send_to(&request, self.backend_addr).await;
+                    match self.socket.send_to(&request, self.backend_addr).await {
+                        Ok(_) => self.probe_send_failed.store(false, Ordering::Relaxed),
+                        // An unroutable backend address (a container IP from
+                        // outside its VM, say) is otherwise indistinguishable
+                        // from a silent world, because nothing ever arrives.
+                        Err(error) => {
+                            if !self.probe_send_failed.swap(true, Ordering::Relaxed) {
+                                tracing::warn!(
+                                    backend = %self.backend_addr,
+                                    %error,
+                                    "probe send failed; the backend address is not routable from here"
+                                );
+                            }
+                        }
+                    }
                 }
                 command = commands.recv() => {
                     if !self.handle_command(command).await {
@@ -262,6 +279,12 @@ impl Actor {
                                 self.counters
                                     .signals_forwarded
                                     .fetch_add(1, Ordering::Relaxed);
+                                tracing::debug!(
+                                    sender_id,
+                                    recipient_id,
+                                    client = %addr,
+                                    "relaying a backend signal to its client"
+                                );
                             }
                         }
                         None => {
@@ -272,7 +295,21 @@ impl Actor {
                     }
                 }
             }
-            Ok(ParsedDatagram::Request { .. }) | Err(_) => {}
+            Ok(ParsedDatagram::Request { .. }) => {}
+            Err(error) => {
+                // A reply the world did send and we could not read: the client is
+                // waiting for it, so make it countable and visible rather than
+                // dropping it silently.
+                self.counters
+                    .signals_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(
+                    %src,
+                    len = datagram.len(),
+                    ?error,
+                    "ignoring a backend datagram that did not parse"
+                );
+            }
         }
     }
 

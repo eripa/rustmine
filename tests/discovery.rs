@@ -54,7 +54,7 @@ async fn signaling_sent_to_7551_is_routed_by_network_id() {
         ParsedDatagram::Message {
             sender_id: 1,
             recipient_id,
-            signal,
+            signal: Some(signal),
         } => {
             assert_eq!(recipient_id, client.network_id());
             assert_eq!(signal.kind, SignalKind::ConnectResponse);
@@ -83,7 +83,7 @@ async fn signaling_sent_to_a_pongs_source_reaches_that_world() {
         ParsedDatagram::Message {
             sender_id: 1,
             recipient_id,
-            signal,
+            signal: Some(signal),
         } => {
             assert_eq!(recipient_id, client.network_id());
             assert_eq!(signal.kind, SignalKind::ConnectResponse);

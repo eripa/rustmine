@@ -78,9 +78,11 @@ impl FakeBackend {
                                 let response = encode_response(network_id, &advertisement);
                                 let _ = listening.send_to(&response, src).await;
                             }
-                            Ok(ParsedDatagram::Message { sender_id, signal, .. })
-                                if signal.kind == SignalKind::ConnectRequest =>
-                            {
+                            Ok(ParsedDatagram::Message {
+                                sender_id,
+                                signal: Some(signal),
+                                ..
+                            }) if signal.kind == SignalKind::ConnectRequest => {
                                 let reply = Signal {
                                     kind: SignalKind::ConnectResponse,
                                     connection_id: signal.connection_id,
