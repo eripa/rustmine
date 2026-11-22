@@ -76,6 +76,12 @@
         };
       });
 
-      nixosModules.default = import ./nix/module.nix;
+      nixosModules.default =
+        { pkgs, lib, ... }:
+        {
+          imports = [ ./nix/module.nix ];
+          services.rustmine.package =
+            lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.rustmine;
+        };
     };
 }

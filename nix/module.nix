@@ -17,9 +17,10 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.rustmine;
-      defaultText = lib.literalExpression "pkgs.rustmine";
-      description = "The rustmine package to run.";
+      description = ''
+        The rustmine package to run. The flake's nixosModules.default supplies
+        its own package, so importing that module needs no explicit value.
+      '';
     };
 
     user = lib.mkOption {

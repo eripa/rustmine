@@ -96,35 +96,83 @@ UDP port. Do not publish TCP 19132 or UDP 7551 for LAN play.
 ## NixOS deployment
 
 The flake exposes `packages.<system>.rustmine`, `packages.<system>.default`,
-`devShells.<system>.default`, and `nixosModules.default`.
+`devShells.<system>.default`, and `nixosModules.default`. The module supplies
+its own package, so a host configuration never names one.
+
+Wire the flake input:
 
 ```nix
 {
-  inputs.rustmine.url = "github:<owner>/rustmine";
+  inputs.rustmine.url = "github:eripa/rustmine";
 
-  # in a NixOS module:
-  services.rustmine = {
-    enable = true;
-    openFirewall = true;
-    settings = {
-      listen = "0.0.0.0:7551";
-      status_listen = "127.0.0.1:9101";
-      docker.enabled = true;
-      static = [ { name = "dev"; address = "172.18.0.4:7551"; } ];
+  outputs = { self, nixpkgs, rustmine, ... }: {
+    nixosConfigurations.nixos-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        rustmine.nixosModules.default
+        ./hosts/nixos-host.nix
+      ];
     };
   };
 }
 ```
+
+Minimal host configuration:
+
+```nix
+{ ... }:
+{
+  services.rustmine = {
+    enable = true;
+    openFirewall = true;        # UDP 7551 for LAN discovery
+    settings = {
+      docker.enabled = true;    # discover worlds by label
+      static = [ ];
+    };
+  };
+
+  virtualisation.docker.enable = true;
+  virtualisation.oci-containers.backend = "docker";
+}
+```
+
+A complete nine-world example — world template, per-world `SERVER_UDP_PORTS`,
+published UDP ranges, labels — is in
+[`docs/nixos-example.nix`](docs/nixos-example.nix).
+
+### Migrating from manymine
+
+- Set `TRANSPORT = "nethernet"`; the RakNet pin exists only to keep manymine
+  working and is no longer needed.
+- Stop publishing `19132:19132/udp`. Under NetherNet that is signaling, and
+  clients reach it through the router.
+- Set `SERVER_UDP_PORTS = "<lan-ip>:<public-range>:<local-range>"` and publish
+  the same UDP range. Each world needs its own range with at least one port per
+  player (`MAX_PLAYERS`).
+- Keep `manymine.enable=true` if you like: the Docker provider accepts it as an
+  alias for `rustmine.enable=true`.
+- Keep worlds on bridge networking. rustmine runs on host networking, must own
+  UDP 7551, and reaches each world's bridge address at UDP 7551.
+- The image's stock healthcheck speaks RakNet and will report each world
+  unhealthy under NetherNet; disable it (`--no-healthcheck`) or replace it with
+  a probe of `GET /v1/join`, or Netdata's `docker_container_unhealthy` alarm
+  will return nightly.
+- The Docker provider needs the Docker Engine API: use the `docker` backend, or
+  point `settings.docker.socket` at another Docker-compatible socket.
+- Remove the manymine container and its `19132:19132/udp` mapping.
 
 The module renders `settings` to YAML, runs on normal host networking, adds the
 service user to the `docker` group when the Docker provider is enabled, orders
 after `docker.service`, and applies `NoNewPrivileges`, `ProtectSystem = strict`,
 `PrivateTmp`, `PrivateDevices`, restricted address families and namespaces.
 
-> **Nix verification is pending.** The dev container used for this work has no
-> Nix, so `nix build .#`, `nix flake check`, `nix develop`, and evaluating
-> `nixosModules.default` have not been run, and no `flake.lock` is committed.
-> Treat the flake as unverified until those commands pass on a Nix host.
+> **Nix verification status.** Verified in a `nixos/nix` container:
+> `devShells.aarch64-darwin.default` and `devShells.x86_64-linux.default`
+> evaluate, `packages.x86_64-linux.default` evaluates, `nix build .#rustmine`
+> builds on aarch64-linux, `nixosModules.default` evaluates to a module, and a
+> NixOS system combining the module with the nine-world example evaluates — its
+> rendered YAML is accepted by `rustmine check`. Not yet verified: entering
+> `nix develop` on macOS, and running the systemd unit on a real NixOS host.
+> `flake.lock` is committed.
 
 ### Development with Nix
 

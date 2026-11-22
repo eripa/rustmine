@@ -491,13 +491,13 @@ connection survives. A new connection requires a new discovery cycle.
       "providers": [{"name": "docker", "ok": true, "backends": 9}],
       "backends": [
         {
-          "name": "british-columbia",
+          "name": "world-a",
           "provider": "docker",
           "address": "172.18.0.4:7551",
           "network_id": "1234567890123456789",
           "reachable": true,
           "last_seen_ms": 240,
-          "advertisement": {"layout": 7, "name": "British Columbia"}
+          "advertisement": {"layout": 7, "name": "World A"}
         }
       ],
       "counters": {

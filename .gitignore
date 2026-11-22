@@ -9,3 +9,7 @@ REPORT.md
 
 # Rust build output.
 /target
+
+# direnv / nix build output.
+/.direnv/
+/result
