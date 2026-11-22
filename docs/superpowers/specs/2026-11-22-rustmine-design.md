@@ -300,7 +300,7 @@ pub struct BackendSpec {
     pub provider: String,   // "docker", "static", "kubernetes"
     pub id: String,         // stable within provider
     pub name: String,       // display/debug name
-    pub address: SocketAddr // UDP 7551 of the world
+    pub address: String     // "host:port" for UDP 7551; resolved at probe time
 }
 ```
 
