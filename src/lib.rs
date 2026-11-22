@@ -1,5 +1,6 @@
 //! rustmine — NetherNet LAN discovery and signaling multiplexer.
 
+pub mod backend;
 pub mod cli;
 pub mod config;
 pub mod logging;
