@@ -1,0 +1,220 @@
+//! Status snapshot, counters, and the local HTTP status server.
+
+use anyhow::Context;
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::{Router, serve};
+use serde::Serialize;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+/// Process-wide event counters.
+#[derive(Debug, Default)]
+pub struct Counters {
+    /// Valid discovery requests received.
+    pub discovery_requests: AtomicU64,
+    /// Cached discovery responses sent to clients.
+    pub responses_sent: AtomicU64,
+    /// Signaling datagrams forwarded.
+    pub signals_forwarded: AtomicU64,
+    /// Signaling datagrams dropped (unknown client, wrong backend, rate limit).
+    pub signals_dropped: AtomicU64,
+}
+
+impl Counters {
+    /// Read every counter once.
+    pub fn snapshot(&self) -> CounterSnapshot {
+        CounterSnapshot {
+            discovery_requests: self.discovery_requests.load(Ordering::Relaxed),
+            responses_sent: self.responses_sent.load(Ordering::Relaxed),
+            signals_forwarded: self.signals_forwarded.load(Ordering::Relaxed),
+            signals_dropped: self.signals_dropped.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Immutable counter values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct CounterSnapshot {
+    /// Valid discovery requests received.
+    pub discovery_requests: u64,
+    /// Cached discovery responses sent to clients.
+    pub responses_sent: u64,
+    /// Signaling datagrams forwarded.
+    pub signals_forwarded: u64,
+    /// Signaling datagrams dropped.
+    pub signals_dropped: u64,
+}
+
+/// One configured provider's reconciliation state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderStatus {
+    /// Provider name (`docker`, `static`, `kubernetes`).
+    pub name: String,
+    /// Whether the last reconcile succeeded.
+    pub ok: bool,
+    /// Backends the provider last reported.
+    pub backends: usize,
+}
+
+/// One backend's advertised state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BackendStatus {
+    /// Display name.
+    pub name: String,
+    /// Owning provider.
+    pub provider: String,
+    /// `host:port` of the backend's LAN listener.
+    pub address: String,
+    /// NetherNet network ID, once known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<String>,
+    /// Whether the backend is currently advertised.
+    pub reachable: bool,
+    /// Milliseconds since the last valid response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen_ms: Option<u64>,
+    /// Best-effort advertisement fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advertisement: Option<serde_json::Value>,
+}
+
+/// Everything `/status` reports except counters.
+#[derive(Debug, Clone, Serialize)]
+pub struct StatusSnapshot {
+    /// Crate version.
+    pub version: String,
+    /// Client-facing listener.
+    pub listen: String,
+    /// Readiness, served by `/readyz` and omitted from `/status`.
+    #[serde(skip)]
+    pub ready: bool,
+    /// Provider reconciliation state.
+    pub providers: Vec<ProviderStatus>,
+    /// Backend state.
+    pub backends: Vec<BackendStatus>,
+}
+
+impl StatusSnapshot {
+    /// A fresh, not-ready snapshot for `listen`.
+    pub fn new(listen: SocketAddr) -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            listen: listen.to_string(),
+            ready: false,
+            providers: Vec::new(),
+            backends: Vec::new(),
+        }
+    }
+}
+
+/// Shared status state handed to the HTTP handlers and the router.
+#[derive(Clone)]
+pub struct StatusState {
+    inner: Arc<RwLock<StatusSnapshot>>,
+    counters: Arc<Counters>,
+}
+
+impl StatusState {
+    /// Create a snapshot for `listen` sharing `counters`.
+    pub fn new(listen: SocketAddr, counters: Arc<Counters>) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(StatusSnapshot::new(listen))),
+            counters,
+        }
+    }
+
+    /// Set `/readyz` state.
+    pub fn set_ready(&self, ready: bool) {
+        self.write().ready = ready;
+    }
+
+    /// Replace the provider list.
+    pub fn set_providers(&self, providers: Vec<ProviderStatus>) {
+        self.write().providers = providers;
+    }
+
+    /// Replace the backend list.
+    pub fn set_backends(&self, backends: Vec<BackendStatus>) {
+        self.write().backends = backends;
+    }
+
+    /// Clone the current snapshot.
+    pub fn snapshot(&self) -> StatusSnapshot {
+        self.read().clone()
+    }
+
+    /// The counters shared with this state.
+    pub fn counters(&self) -> Arc<Counters> {
+        Arc::clone(&self.counters)
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, StatusSnapshot> {
+        self.inner.read().expect("status lock poisoned")
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, StatusSnapshot> {
+        self.inner.write().expect("status lock poisoned")
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct StatusResponse {
+    version: String,
+    listen: String,
+    providers: Vec<ProviderStatus>,
+    backends: Vec<BackendStatus>,
+    counters: CounterSnapshot,
+}
+
+/// Build the status router.
+pub fn status_router(state: StatusState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/status", get(status))
+        .with_state(state)
+}
+
+/// Bind the status listener and serve it in a background task.
+pub fn spawn_status_server(
+    addr: SocketAddr,
+    state: StatusState,
+) -> anyhow::Result<tokio::task::JoinHandle<()>> {
+    let listener = std::net::TcpListener::bind(addr)
+        .with_context(|| format!("binding status listener {addr}"))?;
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+
+    Ok(tokio::spawn(async move {
+        if let Err(error) = serve(listener, status_router(state)).await {
+            tracing::error!(%error, "status server stopped");
+        }
+    }))
+}
+
+async fn healthz() -> StatusCode {
+    StatusCode::OK
+}
+
+async fn readyz(State(state): State<StatusState>) -> StatusCode {
+    if state.read().ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+async fn status(State(state): State<StatusState>) -> Json<StatusResponse> {
+    let snapshot = state.snapshot();
+    Json(StatusResponse {
+        version: snapshot.version,
+        listen: snapshot.listen,
+        providers: snapshot.providers,
+        backends: snapshot.backends,
+        counters: state.counters.snapshot(),
+    })
+}
