@@ -2,3 +2,6 @@
 	path = vendor/superpowers
 	url = https://github.com/obra/superpowers.git
 	shallow = true
+[submodule "vendor/unslop"]
+	path = vendor/unslop
+	url = https://github.com/theclaymethod/unslop.git
