@@ -154,11 +154,12 @@ pongs: 2
   ('127.0.0.1', 47129) 176 bytes
 ```
 
-## The gate before calling this done
+## Real-client gate
 
 Two worlds, one router, one real Minecraft client: both worlds appear in
 "LAN Games", each joins, and gameplay traffic does not pass through
-`rustmine`.
+`rustmine`. The lab script proves discovery and reachability without a client;
+this gate needs one.
 
 ## Troubleshooting
 

@@ -20,3 +20,27 @@ init:
 update:
     git submodule update --init --remote --depth 1 vendor/superpowers
     ./scripts/sync-skills.sh
+
+# Build the router.
+build:
+    cargo build
+
+# Run the whole test suite.
+test:
+    cargo test
+
+# Check formatting.
+fmt:
+    cargo fmt --check
+
+# Lint with warnings as errors.
+clippy:
+    cargo clippy --all-targets -- -D warnings
+
+# Build the container image.
+docker:
+    docker build -t rustmine:dev .
+
+# Start the two-world lab and wait for both worlds to be reachable.
+lab:
+    ./scripts/lab-check.sh
