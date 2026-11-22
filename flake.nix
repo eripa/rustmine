@@ -6,14 +6,24 @@
   outputs =
     { self, nixpkgs }:
     let
-      systems = [
+      lib = nixpkgs.lib;
+
+      # Deployment artifacts are Linux-only; the dev shell also runs on macOS.
+      linuxSystems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      devSystems = linuxSystems ++ [
+        "aarch64-darwin"
+        "x86_64-darwin"
+      ];
+
+      forSystems =
+        systems: f:
+        lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAllSystems (pkgs: rec {
+      packages = forSystems linuxSystems (pkgs: rec {
         rustmine = pkgs.rustPlatform.buildRustPackage {
           pname = "rustmine";
           version = "0.1.0";
@@ -31,7 +41,7 @@
         default = rustmine;
       });
 
-      devShells = forAllSystems (pkgs: {
+      devShells = forSystems devSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
             # Rust toolchain matching the project's requirements.
