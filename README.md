@@ -122,9 +122,26 @@ after `docker.service`, and applies `NoNewPrivileges`, `ProtectSystem = strict`,
 `PrivateTmp`, `PrivateDevices`, restricted address families and namespaces.
 
 > **Nix verification is pending.** The dev container used for this work has no
-> Nix, so `nix build .#`, `nix flake check`, and evaluating
+> Nix, so `nix build .#`, `nix flake check`, `nix develop`, and evaluating
 > `nixosModules.default` have not been run, and no `flake.lock` is committed.
 > Treat the flake as unverified until those commands pass on a Nix host.
+
+### Development with Nix
+
+No dev container needed:
+
+```bash
+nix develop
+cargo test
+cargo run -- check --config config/rustmine.yaml
+cargo run -- run   --config config/rustmine.yaml
+```
+
+The shell provides Rust with clippy, rustfmt, rust-analyzer, `just`, the Docker
+CLI, `curl`, `jq`, and the build helpers some crates expect. `just lab` also
+needs a reachable Docker daemon and `DOCKER_GID` (see the two-world lab).
+`nix run .# -- check --config config/rustmine.yaml` runs the packaged binary
+without a shell.
 
 ## Two-world lab
 
