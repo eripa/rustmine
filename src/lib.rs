@@ -6,6 +6,7 @@ pub mod cli;
 pub mod config;
 pub mod healthcheck;
 pub mod logging;
+pub mod metrics;
 pub mod nethernet;
 pub mod router;
 pub mod status;

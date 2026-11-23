@@ -8,6 +8,7 @@ use crate::backend::registry::{ReconcileOutcome, Registry};
 use crate::backend::spec::{BackendProvider, BackendSpec};
 use crate::backend::static_list::StaticProvider;
 use crate::config::Config;
+use crate::metrics::Metrics;
 use crate::router::client_table::ClientTable;
 use crate::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
 use crate::status::{BackendStatus, Counters, ProviderStatus, StatusState, spawn_status_server};
@@ -61,7 +62,8 @@ struct Shared {
 impl App {
     /// Bind the listeners and prepare providers.
     pub fn build(config: Config) -> anyhow::Result<App> {
-        let counters = Arc::new(Counters::default());
+        let metrics = Arc::new(Metrics::new());
+        let counters = metrics.counters();
         let clients = Arc::new(ClientTable::new(config.client_ttl, CLIENT_TABLE_CAPACITY));
         let index: NetworkIndex = Arc::new(RwLock::new(HashMap::new()));
         let connectors = Arc::new(RwLock::new(HashMap::new()));
@@ -85,7 +87,7 @@ impl App {
             Arc::clone(&counters),
         )?;
 
-        let status = StatusState::new(config.listen, Arc::clone(&counters));
+        let status = StatusState::new(config.listen, Arc::clone(&metrics));
         let (providers, provider_names) = build_providers(&config)?;
 
         let shared = Shared {

@@ -17,6 +17,7 @@ use rustmine::backend::connector::{
     ConnectorConfig, ConnectorHandle, NetworkIndex, spawn_connector,
 };
 use rustmine::backend::spec::BackendSpec;
+use rustmine::metrics::Metrics;
 use rustmine::router::client_table::ClientTable;
 use rustmine::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
 use rustmine::status::{Counters, StatusState, status_router};
@@ -291,7 +292,10 @@ impl TestRouter {
 
     /// Fetch `/status` the way an operator would.
     pub async fn status_json(&self) -> serde_json::Value {
-        let state = StatusState::new(self.addr, Arc::clone(&self.counters));
+        let state = StatusState::new(
+            self.addr,
+            Arc::new(Metrics::with_counters(Arc::clone(&self.counters))),
+        );
         state.set_ready(true);
 
         let connectors = self.connectors.read().await.clone();

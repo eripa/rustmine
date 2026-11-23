@@ -1,5 +1,6 @@
 use rustmine::healthcheck::check;
-use rustmine::status::{Counters, StatusState, spawn_status_server};
+use rustmine::metrics::Metrics;
+use rustmine::status::{StatusState, spawn_status_server};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,10 +10,7 @@ async fn healthcheck_sees_a_live_server_and_fails_on_a_dead_one() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
 
-    let state = StatusState::new(
-        "0.0.0.0:7551".parse().unwrap(),
-        Arc::new(Counters::default()),
-    );
+    let state = StatusState::new("0.0.0.0:7551".parse().unwrap(), Arc::new(Metrics::new()));
     let server = spawn_status_server(addr, state).unwrap();
 
     let mut live = false;

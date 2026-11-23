@@ -2,16 +2,14 @@ mod support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use rustmine::status::{Counters, StatusState, status_router};
+use rustmine::metrics::Metrics;
+use rustmine::status::{StatusState, status_router};
 use std::sync::Arc;
 use support::{FakeBackend, FakeClient, TestRouter};
 use tower::ServiceExt;
 
 fn state(ready: bool) -> StatusState {
-    let state = StatusState::new(
-        "0.0.0.0:7551".parse().unwrap(),
-        Arc::new(Counters::default()),
-    );
+    let state = StatusState::new("0.0.0.0:7551".parse().unwrap(), Arc::new(Metrics::new()));
     state.set_ready(ready);
     state
 }

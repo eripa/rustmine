@@ -1,9 +1,11 @@
 //! Status snapshot, counters, and the local HTTP status server.
 
+use crate::metrics::Metrics;
 use anyhow::Context;
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Router, serve};
 use serde::Serialize;
@@ -115,15 +117,15 @@ impl StatusSnapshot {
 #[derive(Clone)]
 pub struct StatusState {
     inner: Arc<RwLock<StatusSnapshot>>,
-    counters: Arc<Counters>,
+    metrics: Arc<Metrics>,
 }
 
 impl StatusState {
-    /// Create a snapshot for `listen` sharing `counters`.
-    pub fn new(listen: SocketAddr, counters: Arc<Counters>) -> Self {
+    /// Create a snapshot for `listen` sharing `metrics`.
+    pub fn new(listen: SocketAddr, metrics: Arc<Metrics>) -> Self {
         Self {
             inner: Arc::new(RwLock::new(StatusSnapshot::new(listen))),
-            counters,
+            metrics,
         }
     }
 
@@ -147,9 +149,14 @@ impl StatusState {
         self.read().clone()
     }
 
+    /// The metrics registry shared with this state.
+    pub fn metrics(&self) -> Arc<Metrics> {
+        Arc::clone(&self.metrics)
+    }
+
     /// The counters shared with this state.
     pub fn counters(&self) -> Arc<Counters> {
-        Arc::clone(&self.counters)
+        self.metrics.counters()
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, StatusSnapshot> {
@@ -176,6 +183,7 @@ pub fn status_router(state: StatusState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/status", get(status))
+        .route("/metrics", get(metrics))
         .with_state(state)
 }
 
@@ -208,6 +216,16 @@ async fn readyz(State(state): State<StatusState>) -> StatusCode {
     }
 }
 
+async fn metrics(State(state): State<StatusState>) -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        state.metrics().render(),
+    )
+}
+
 async fn status(State(state): State<StatusState>) -> Json<StatusResponse> {
     let snapshot = state.snapshot();
     Json(StatusResponse {
@@ -215,6 +233,6 @@ async fn status(State(state): State<StatusState>) -> Json<StatusResponse> {
         listen: snapshot.listen,
         providers: snapshot.providers,
         backends: snapshot.backends,
-        counters: state.counters.snapshot(),
+        counters: state.counters().snapshot(),
     })
 }
