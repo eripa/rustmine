@@ -41,6 +41,26 @@ async fn unreachable_backend_is_not_advertised() {
 }
 
 #[tokio::test]
+async fn healthy_backend_stays_advertised_when_a_sibling_goes_unreachable() {
+    let healthy = FakeBackend::start(1).await;
+    let failing = FakeBackend::start(2).await;
+    let router = TestRouter::start(&[&healthy, &failing]).await;
+    router.wait_for_network_ids(&[1, 2]).await;
+
+    failing.stop().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let client = FakeClient::start().await;
+    let pongs = client.request(router.addr).await;
+
+    assert_eq!(pongs.len(), 1, "only the healthy backend should answer");
+    match &pongs[0].1 {
+        ParsedDatagram::Response { sender_id, .. } => assert_eq!(*sender_id, 1),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn signaling_sent_to_7551_is_routed_by_network_id() {
     let b1 = FakeBackend::start(1).await;
     let router = TestRouter::start(&[&b1]).await;
