@@ -27,10 +27,7 @@ jobs:
       - name: Build image
         run: docker build -t rustmine:ci .
       - name: Check example config in the image
-        run: |
-          docker run --rm \
-            -v "$PWD/config/rustmine.yaml:/config/rustmine.yaml:ro" \
-            rustmine:ci check --config /config/rustmine.yaml
+        run: docker run --rm rustmine:ci check --config /config/rustmine.yaml
 
   nix:
     runs-on: ubuntu-latest

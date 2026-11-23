@@ -1,5 +1,9 @@
 # rustmine configuration.
 #
+# This file is also baked into the container image as /config/rustmine.yaml,
+# so it has to be a safe default on its own: no example backends that point
+# at addresses nobody owns.
+#
 # Client-facing NetherNet LAN listener. Must be on the LAN to see client
 # broadcasts, so the router runs on host networking in Docker.
 listen: "0.0.0.0:7551"
@@ -29,11 +33,14 @@ docker:
   name_label: rustmine.name
   port_label: rustmine.port
 
-# A static backend is a distinct UDP 7551 listener, never this router.
-# This example is a bridge-networked BDS.
-static:
-  - name: dev-world
-    address: "172.18.0.4:7551"
+# Static backends: a fixed list of `host:port` listeners, for worlds the
+# Docker provider cannot see. A static entry must be a distinct UDP 7551
+# listener, never this router's own address. Left commented out because this
+# file is the image's default and must not point at example addresses.
+#
+# static:
+#   - name: dev-world
+#     address: "172.18.0.4:7551"
 
 # Accepted but rejected with a clear error in v1.
 kubernetes:

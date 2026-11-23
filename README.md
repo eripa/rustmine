@@ -170,6 +170,11 @@ the Docker provider is on it must join the socket's group (`--group-add`, or
 `group_add` in Compose); the socket is mounted read-only. No capabilities are
 needed.
 
+The image already contains this file at `/config/rustmine.yaml`, so the config
+`-v` is optional: it is how you override the shipped default. That default
+enables the Docker provider and leaves `static` commented out, so it starts
+without pointing at backends that do not exist.
+
 Each world keeps its own public UDP range for gameplay
 (`SERVER_UDP_PORTS=<public-ip>:<public-port>:<local-port>`) and publishes that
 UDP port. Do not publish TCP 19132 or UDP 7551 for LAN play.
