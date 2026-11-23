@@ -20,7 +20,7 @@ use rustmine::backend::spec::BackendSpec;
 use rustmine::metrics::Metrics;
 use rustmine::router::client_table::ClientTable;
 use rustmine::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
-use rustmine::status::{Counters, ProviderStatus, StatusState, status_router};
+use rustmine::status::{Counters, StatusState, status_router};
 use std::collections::HashMap;
 use std::time::Instant;
 use tokio::sync::RwLock;
@@ -332,12 +332,12 @@ impl TestRouter {
             Instant::now(),
         )
         .await;
-        let providers = vec![ProviderStatus {
-            name: "static".into(),
-            ok: true,
-            backends: backends.len(),
-        }];
-        metrics.set_health(true, &providers, &backends);
+        let (_, providers) = rustmine::app::publish_health(
+            &metrics,
+            &["static".to_string()],
+            &["static".to_string()].into_iter().collect(),
+            &backends,
+        );
         state.set_providers(providers);
         state.set_backends(backends);
 

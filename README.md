@@ -39,7 +39,8 @@ The binary takes `--config` or `RUSTMINE_CONFIG` (default
 
 `GET http://127.0.0.1:9101/metrics` — Prometheus text exposition, served on
 `status_listen` next to the endpoints above. It is loopback-bound exactly like
-`/status`; moving `status_listen` is how you expose it.
+`/status`; moving `status_listen` is how you expose it. The endpoint has no
+authentication, so anything that can reach the listener can read every series.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -58,12 +59,17 @@ The binary takes `--config` or `RUSTMINE_CONFIG` (default
 | `rustmine_provider_backends` | gauge | `provider` | Backends the provider last reported. |
 | `rustmine_ready` | gauge 0/1 | — | Whether every enabled provider has reconciled. |
 | `rustmine_build_info` | gauge, always 1 | `version` | Build information. |
-| `process_*` | from the Prometheus client | — | Linux builds only. |
+| `process_*` | from `ProcessCollector` | — | Linux builds only. |
 
 `reason` is one of `rate_limited`, `unknown_network_id`, `unknown_client`,
 `unexpected_source`, `unexpected_response`, `unparseable` or `send_failed`;
-`/status` reports `signals_dropped` as the sum over reasons. A backend removed
-from its provider loses its series instead of sticking at its last value.
+`/status` reports `signals_dropped` as the sum over reasons. `send_failed`
+counts both a datagram the router could not send over its socket and one a
+connector channel refused to accept (backpressure or a stopped connector). A
+backend removed from its provider loses its series instead of sticking at its
+last value, and a backend whose connector never started has no
+`rustmine_backend_reachable` series at all — only
+`rustmine_connector_start_errors_total` records it.
 
 Example alerts:
 

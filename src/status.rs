@@ -28,7 +28,8 @@ pub enum DropReason {
     UnexpectedResponse,
     /// A datagram did not parse.
     Unparseable,
-    /// The connector could not send the datagram to its backend.
+    /// A datagram could not be forwarded to its backend: the socket send or
+    /// the connector channel failed.
     SendFailed,
 }
 
@@ -71,11 +72,11 @@ pub struct Counters {
     dropped: IntCounterVec,
     /// Provider reconciles that failed, by provider.
     pub provider_reconcile_errors: IntCounterVec,
-    /// Connectors that could not be started, by provider.
+    /// Reconciles that could not start a connector, by provider.
     pub connector_start_errors: IntCounterVec,
-    /// Backends dropped because their address was already taken, by provider.
+    /// Reconciles that dropped a backend because another backend owns its address.
     pub backend_address_conflicts: IntCounterVec,
-    /// Backends that reported a network ID another backend already claimed.
+    /// Discovery responses that reported a network ID another backend already claimed.
     pub network_id_conflicts: IntCounter,
     /// Probe sends that failed, by backend and provider.
     pub probe_send_errors: IntCounterVec,
@@ -84,7 +85,7 @@ pub struct Counters {
 impl Counters {
     /// Create the counters; the metrics registry registers them.
     pub fn new() -> Self {
-        Self {
+        let counters = Self {
             discovery_requests: IntCounter::new(
                 "rustmine_discovery_requests_total",
                 "Valid discovery requests received.",
@@ -119,7 +120,7 @@ impl Counters {
             connector_start_errors: IntCounterVec::new(
                 Opts::new(
                     "rustmine_connector_start_errors_total",
-                    "Connectors that could not be started, by provider.",
+                    "Reconciles that could not start a connector.",
                 ),
                 &["provider"],
             )
@@ -127,14 +128,14 @@ impl Counters {
             backend_address_conflicts: IntCounterVec::new(
                 Opts::new(
                     "rustmine_backend_address_conflicts_total",
-                    "Backends dropped because another backend already owns their address, by provider.",
+                    "Reconciles that dropped a backend because another backend owns its address.",
                 ),
                 &["provider"],
             )
             .expect("valid rustmine_backend_address_conflicts_total descriptor"),
             network_id_conflicts: IntCounter::new(
                 "rustmine_network_id_conflicts_total",
-                "Backends that reported a network ID another backend already claimed.",
+                "Discovery responses that reported a network ID another backend already claimed.",
             )
             .expect("valid rustmine_network_id_conflicts_total descriptor"),
             probe_send_errors: IntCounterVec::new(
@@ -145,7 +146,15 @@ impl Counters {
                 &["backend", "provider"],
             )
             .expect("valid rustmine_probe_send_errors_total descriptor"),
+        };
+
+        // Create every reason series up front so a scrape shows zeros instead of
+        // mutating the metric set on read.
+        for reason in DropReason::ALL {
+            counters.dropped.with_label_values(&[reason.as_str()]);
         }
+
+        counters
     }
 
     /// Count one dropped datagram.
@@ -153,8 +162,16 @@ impl Counters {
         self.dropped.with_label_values(&[reason.as_str()]).inc();
     }
 
+    /// Read one reason's drop count, zero when the series does not exist.
+    pub fn dropped_count(&self, reason: DropReason) -> u64 {
+        self.dropped
+            .get_metric_with_label_values(&[reason.as_str()])
+            .map(|counter| counter.get())
+            .unwrap_or(0)
+    }
+
     /// The drop counter vec, for registration.
-    pub fn dropped_vec(&self) -> &IntCounterVec {
+    pub(crate) fn dropped_vec(&self) -> &IntCounterVec {
         &self.dropped
     }
 
@@ -162,11 +179,7 @@ impl Counters {
     pub fn snapshot(&self) -> CounterSnapshot {
         let signals_dropped = DropReason::ALL
             .iter()
-            .map(|reason| {
-                self.dropped
-                    .get_metric_with_label_values(&[reason.as_str()])
-                    .map_or(0, |counter| counter.get())
-            })
+            .map(|reason| self.dropped_count(*reason))
             .sum();
         CounterSnapshot {
             discovery_requests: self.discovery_requests.get(),

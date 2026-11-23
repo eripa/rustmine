@@ -87,7 +87,7 @@ async fn serve(
                 match parse(datagram) {
                     Ok(ParsedDatagram::Request { .. }) => {
                         counters.discovery_requests.inc();
-                        advertise(&connectors, cfg.unreachable_after, now, src).await;
+                        advertise(&connectors, cfg.unreachable_after, now, src, &counters).await;
                     }
                     Ok(ParsedDatagram::Message { recipient_id, .. }) => {
                         forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
@@ -116,6 +116,7 @@ async fn advertise(
     unreachable_after: Duration,
     now: Instant,
     client: SocketAddr,
+    counters: &Arc<Counters>,
 ) {
     let connectors = connectors.read().await;
 
@@ -126,13 +127,17 @@ async fn advertise(
         let cached = handle.state().read().await.last_response.clone();
         let Some(response) = cached else { continue };
 
-        let _ = handle
+        if handle
             .tx
             .send(ConnectorCommand::SendTo {
                 datagram: response,
                 addr: client,
             })
-            .await;
+            .await
+            .is_err()
+        {
+            counters.dropped(DropReason::SendFailed);
+        }
     }
 }
 
@@ -158,13 +163,17 @@ async fn forward(
                 client = %client,
                 "forwarding a client signal to its backend"
             );
-            let _ = handle
+            if handle
                 .tx
                 .send(ConnectorCommand::Forward {
                     datagram: datagram.to_vec(),
                     client_addr: client,
                 })
-                .await;
+                .await
+                .is_err()
+            {
+                counters.dropped(DropReason::SendFailed);
+            }
         }
         None => {
             counters.dropped(DropReason::UnknownNetworkId);

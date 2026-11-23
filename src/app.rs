@@ -365,8 +365,23 @@ async fn refresh_status(shared: &Shared) {
         .expect("reconciled lock poisoned")
         .clone();
 
-    let providers: Vec<ProviderStatus> = shared
-        .provider_names
+    let metrics = shared.status.metrics();
+    let (ready, providers) =
+        publish_health(&metrics, &shared.provider_names, &reconciled, &backends);
+
+    shared.status.set_providers(providers);
+    shared.status.set_backends(backends);
+    shared.status.set_ready(ready);
+}
+
+/// Derive provider status and readiness, and publish them as gauges.
+pub fn publish_health(
+    metrics: &Metrics,
+    provider_names: &[String],
+    reconciled: &HashSet<String>,
+    backends: &[BackendStatus],
+) -> (bool, Vec<ProviderStatus>) {
+    let providers: Vec<ProviderStatus> = provider_names
         .iter()
         .map(|name| ProviderStatus {
             name: name.clone(),
@@ -378,19 +393,10 @@ async fn refresh_status(shared: &Shared) {
         })
         .collect();
 
-    let ready = shared
-        .provider_names
-        .iter()
-        .all(|name| reconciled.contains(name));
+    let ready = provider_names.iter().all(|name| reconciled.contains(name));
+    metrics.set_health(ready, &providers, backends);
 
-    shared
-        .status
-        .metrics()
-        .set_health(ready, &providers, &backends);
-
-    shared.status.set_providers(providers);
-    shared.status.set_backends(backends);
-    shared.status.set_ready(ready);
+    (ready, providers)
 }
 
 /// Snapshot every connector for `/status`.

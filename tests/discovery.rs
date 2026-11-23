@@ -140,5 +140,9 @@ async fn metrics_report_a_reachable_backend_after_discovery() {
         text.contains("rustmine_provider_ready{provider=\"static\"} 1"),
         "{text}"
     );
+    assert!(
+        text.contains("rustmine_provider_backends{provider=\"static\"} 1"),
+        "{text}"
+    );
     assert!(text.contains("rustmine_ready 1"), "{text}");
 }

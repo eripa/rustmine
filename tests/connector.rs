@@ -4,7 +4,7 @@ use rustmine::backend::connector::{ConnectorCommand, ConnectorConfig, spawn_conn
 use rustmine::backend::spec::BackendSpec;
 use rustmine::nethernet::codec::encode_response;
 use rustmine::router::client_table::ClientTable;
-use rustmine::status::Counters;
+use rustmine::status::{Counters, DropReason};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -233,4 +233,9 @@ async fn a_forward_to_an_unroutable_backend_counts_send_failed() {
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(counters.snapshot().signals_dropped, 2);
+    assert_eq!(
+        counters.dropped_count(DropReason::SendFailed),
+        2,
+        "each failed forward should be counted as send_failed"
+    );
 }

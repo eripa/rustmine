@@ -31,7 +31,7 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    /// Create a registry with process-wide counters.
+    /// Create a registry with per-instance counters.
     pub fn new() -> Self {
         Self::with_counters(Arc::new(Counters::default()))
     }
@@ -218,6 +218,7 @@ impl Metrics {
 
     /// Encode the gathered metrics in the Prometheus text format.
     pub fn render(&self) -> String {
+        let _published = self.published.lock().expect("metrics lock poisoned");
         let encoder = prometheus::TextEncoder::new();
         let mut buffer = Vec::new();
         encoder
