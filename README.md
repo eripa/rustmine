@@ -32,6 +32,9 @@ While running:
   Advertisement fields are not parsed in v1, so `advertisement` is omitted; a
   backend's identity comes from its network ID and address.
 
+The binary takes `--config` or `RUSTMINE_CONFIG` (default
+`/etc/rustmine/config.yaml`).
+
 ### Metrics
 
 `GET http://127.0.0.1:9101/metrics` — Prometheus text exposition, served on
@@ -70,9 +73,6 @@ rustmine_provider_ready == 0
 rate(rustmine_provider_reconcile_errors_total[5m]) > 0
 sum by (reason) (rate(rustmine_signals_dropped_total[5m])) > 0
 ```
-
-The binary takes `--config` or `RUSTMINE_CONFIG` (default
-`/etc/rustmine/config.yaml`).
 
 ## Configuration
 
