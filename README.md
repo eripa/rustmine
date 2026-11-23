@@ -92,14 +92,19 @@ Each backend lifecycle edge logs one `info` line, message `backend added` or
 
 | `event` | `reason` | Meaning |
 |---|---|---|
-| `added` | `discovered` | A backend the router had not seen — at startup, every configured world. |
+| `added` | `discovered` | A backend the router had not seen — at startup, every world with a running connector. |
 | `added` | `reachable` | Answered again after going quiet. |
 | `removed` | `unreachable` | Stopped answering; still in its provider's set. |
 | `removed` | `gone` | Left its provider's set. |
 
+A world's **first** answer after `added`/`discovered` is not logged; only a
+return after going quiet is. Startup therefore stays one line per world.
+`network_id` is empty (`""`) until the world first answers.
+
 A steady world logs nothing. A world whose network ID changes after a restart
-reads as `removed`/`unreachable` followed by `added`/`reachable`. Player names,
-XUIDs and SDP are never logged.
+reads as `removed`/`unreachable` followed by `added`/`reachable` — but only if
+the restarted world stays silent past `unreachable_after`; a faster restart
+logs nothing. Player names, XUIDs and SDP are never logged.
 
 ## Configuration
 

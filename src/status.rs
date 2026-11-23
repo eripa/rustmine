@@ -267,7 +267,10 @@ impl LifecycleEvent {
 pub enum ChangeReason {
     /// The backend appeared in the snapshot for the first time.
     Discovered,
-    /// The backend answered again after being unreachable.
+    /// The backend answered again after going quiet, having answered before.
+    ///
+    /// Its first answer is not an event: a backend is unadvertised until its
+    /// first probe answer arrives, so only a *return* counts.
     Reachable,
     /// The backend stopped answering.
     Unreachable,
@@ -322,14 +325,19 @@ pub fn backend_changes(
     for now in current {
         match before.get(&(now.name.as_str(), now.provider.as_str())) {
             None => changes.push(change(LifecycleEvent::Added, ChangeReason::Discovered, now)),
-            Some(before) if !before.reachable && now.reachable => {
+            // A backend is unadvertised until its first probe answer, so only a
+            // return after an earlier answer is an `added` edge; a first answer
+            // produces nothing.
+            Some(before) if !before.reachable && now.reachable && before.last_seen_ms.is_some() => {
                 changes.push(change(LifecycleEvent::Added, ChangeReason::Reachable, now));
             }
             Some(before) if before.reachable && !now.reachable => {
+                // Describe the entry being removed: an address may already have
+                // changed on a re-spawned connector.
                 changes.push(change(
                     LifecycleEvent::Removed,
                     ChangeReason::Unreachable,
-                    now,
+                    before,
                 ));
             }
             Some(_) => {}

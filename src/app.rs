@@ -354,10 +354,11 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
 }
 
 async fn refresh_status(shared: &Shared) {
-    // Two callers race here: the 1 Hz ticker and `reconcile_once`. Each pass is
-    // a read-modify-write of the published snapshot, so overlapping passes would
-    // diff against the same previous snapshot and log one lifecycle edge twice.
-    // Hold the guard across the whole refresh; take no other lock first.
+    // Callers here are the status ticker plus one per provider task (each
+    // `reconcile_once` ends with a refresh). Each pass is a read-modify-write of
+    // the published snapshot, so overlapping passes would diff against the same
+    // previous snapshot and log one lifecycle edge twice. Hold the guard across
+    // the whole refresh; take no other lock first.
     let _refresh = shared.refresh_lock.lock().await;
 
     let now = Instant::now();
