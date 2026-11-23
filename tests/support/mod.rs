@@ -20,7 +20,7 @@ use rustmine::backend::spec::BackendSpec;
 use rustmine::metrics::Metrics;
 use rustmine::router::client_table::ClientTable;
 use rustmine::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
-use rustmine::status::{Counters, StatusState, status_router};
+use rustmine::status::{Counters, ProviderStatus, StatusState, status_router};
 use std::collections::HashMap;
 use std::time::Instant;
 use tokio::sync::RwLock;
@@ -316,5 +316,38 @@ impl TestRouter {
             .await
             .unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    /// Fetch `/metrics` the way Prometheus would.
+    pub async fn metrics_text(&self) -> String {
+        let metrics = Arc::new(Metrics::with_counters(Arc::clone(&self.counters)));
+        let state = StatusState::new(self.addr, Arc::clone(&metrics));
+        state.set_ready(true);
+
+        let connectors = self.connectors.read().await.clone();
+        let backends = rustmine::app::collect_backends(
+            &self.specs,
+            &connectors,
+            self.unreachable_after,
+            Instant::now(),
+        )
+        .await;
+        let providers = vec![ProviderStatus {
+            name: "static".into(),
+            ok: true,
+            backends: backends.len(),
+        }];
+        metrics.set_health(true, &providers, &backends);
+        state.set_providers(providers);
+        state.set_backends(backends);
+
+        let response = status_router(state)
+            .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
     }
 }

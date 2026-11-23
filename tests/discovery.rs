@@ -124,3 +124,21 @@ async fn malformed_datagram_is_ignored() {
     let client = FakeClient::start().await;
     assert_eq!(client.request(router.addr).await.len(), 1);
 }
+
+#[tokio::test]
+async fn metrics_report_a_reachable_backend_after_discovery() {
+    let backend = FakeBackend::start(7).await;
+    let router = TestRouter::start(&[&backend]).await;
+    router.wait_for_network_ids(&[7]).await;
+
+    let text = router.metrics_text().await;
+    assert!(
+        text.contains("rustmine_backend_reachable{backend=\"world-7\",provider=\"static\"} 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("rustmine_provider_ready{provider=\"static\"} 1"),
+        "{text}"
+    );
+    assert!(text.contains("rustmine_ready 1"), "{text}");
+}

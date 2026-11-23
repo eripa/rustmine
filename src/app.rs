@@ -365,7 +365,7 @@ async fn refresh_status(shared: &Shared) {
         .expect("reconciled lock poisoned")
         .clone();
 
-    let providers = shared
+    let providers: Vec<ProviderStatus> = shared
         .provider_names
         .iter()
         .map(|name| ProviderStatus {
@@ -382,6 +382,11 @@ async fn refresh_status(shared: &Shared) {
         .provider_names
         .iter()
         .all(|name| reconciled.contains(name));
+
+    shared
+        .status
+        .metrics()
+        .set_health(ready, &providers, &backends);
 
     shared.status.set_providers(providers);
     shared.status.set_backends(backends);

@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rustmine::metrics::Metrics;
-use rustmine::status::{DropReason, StatusState, status_router};
+use rustmine::status::{BackendStatus, DropReason, ProviderStatus, StatusState, status_router};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -94,4 +94,68 @@ async fn error_counters_render_with_labels() {
     ] {
         assert!(text.contains(expected), "missing {expected} in {text}");
     }
+}
+
+fn backend(name: &str, reachable: bool, last_seen_ms: Option<u64>) -> BackendStatus {
+    BackendStatus {
+        name: name.into(),
+        provider: "static".into(),
+        address: "127.0.0.1:7551".into(),
+        network_id: None,
+        reachable,
+        last_seen_ms,
+        advertisement: None,
+    }
+}
+
+fn providers(count: usize) -> Vec<ProviderStatus> {
+    vec![ProviderStatus {
+        name: "static".into(),
+        ok: true,
+        backends: count,
+    }]
+}
+
+#[test]
+fn removed_backends_lose_their_series() {
+    let metrics = Metrics::new();
+    metrics.set_health(true, &providers(1), &[backend("a", true, Some(10))]);
+    metrics.set_health(true, &providers(1), &[backend("b", true, Some(10))]);
+
+    let text = metrics.render();
+    assert!(
+        text.contains("rustmine_backend_reachable{backend=\"b\",provider=\"static\"} 1"),
+        "{text}"
+    );
+    assert!(!text.contains("backend=\"a\""), "stale series kept: {text}");
+}
+
+#[test]
+fn a_never_seen_backend_is_unreachable_without_a_timestamp() {
+    let metrics = Metrics::new();
+    metrics.set_health(false, &providers(1), &[backend("a", false, None)]);
+
+    let text = metrics.render();
+    assert!(
+        text.contains("rustmine_backend_reachable{backend=\"a\",provider=\"static\"} 0"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("rustmine_backend_last_seen_timestamp_seconds"),
+        "{text}"
+    );
+    assert!(text.contains("rustmine_ready 0"), "{text}");
+}
+
+#[test]
+fn label_values_are_escaped() {
+    let metrics = Metrics::new();
+    metrics.set_health(true, &providers(1), &[backend("a\"b\\c", true, Some(1))]);
+    assert!(
+        metrics
+            .render()
+            .contains("rustmine_backend_reachable{backend=\"a\\\"b\\\\c\",provider=\"static\"} 1"),
+        "{}",
+        metrics.render()
+    );
 }
