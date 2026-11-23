@@ -80,6 +80,27 @@ rate(rustmine_provider_reconcile_errors_total[5m]) > 0
 sum by (reason) (rate(rustmine_signals_dropped_total[5m])) > 0
 ```
 
+### Logs
+
+The filter defaults to `info`; `RUSTMINE_LOG` overrides it with a `tracing`
+`EnvFilter` (`RUSTMINE_LOG=debug` adds per-datagram detail). `log_format` picks
+`json` or `pretty`.
+
+Each backend lifecycle edge logs one `info` line, message `backend added` or
+`backend removed`, carrying `backend`, `provider`, `address`, `network_id`,
+`event` and `reason`:
+
+| `event` | `reason` | Meaning |
+|---|---|---|
+| `added` | `discovered` | A backend the router had not seen — at startup, every configured world. |
+| `added` | `reachable` | Answered again after going quiet. |
+| `removed` | `unreachable` | Stopped answering; still in its provider's set. |
+| `removed` | `gone` | Left its provider's set. |
+
+A steady world logs nothing. A world whose network ID changes after a restart
+reads as `removed`/`unreachable` followed by `added`/`reachable`. Player names,
+XUIDs and SDP are never logged.
+
 ## Configuration
 
 YAML with unknown keys rejected, so typos fail at startup.
