@@ -8,7 +8,7 @@
 # broadcasts, so the router runs on host networking in Docker.
 listen: "0.0.0.0:7551"
 
-# Local status/health endpoint.
+# Local status, health and metrics endpoint.
 status_listen: "127.0.0.1:9101"
 
 # Backend probes.

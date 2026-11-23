@@ -8,12 +8,46 @@ provided under RakNet. Bedrock clients discover LAN worlds over UDP 7551; a
 world replies with an opaque advertisement and no address or port, and the
 client then signals to the pong's source address. `rustmine` answers one
 discovery request with one pong per configured world, from a dedicated socket
-per world, and relays the encrypted SDP offer/answer/candidate datagrams by
-network ID.
+per world, and relays the encrypted SDP (Session Description Protocol)
+offer/answer/candidate datagrams by network ID.
 
 It is not a game proxy: each world's own BDS still terminates its WebRTC
 connection, and gameplay traffic flows directly from the client to that world.
 `rustmine` never decrypts, rewrites, or forwards gameplay packets.
+
+## How it works
+
+Two worlds shown; every configured world gets the same treatment.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Game client
+    participant R as rustmine
+    participant A as World A (BDS)
+    participant B as World B (BDS)
+
+    Note over R,B: every probe_interval, over a socket per world
+    R->>A: discovery request (UDP 7551)
+    A-->>R: advertisement, cached
+    R->>B: discovery request
+    B-->>R: advertisement, cached
+
+    C->>R: discovery request, broadcast UDP 7551
+    R-->>C: A's cached pong, from A's socket
+    R-->>C: B's cached pong, from B's socket
+
+    C->>R: SDP offer to A's pong source port
+    R->>A: relayed verbatim
+    A-->>R: SDP answer and candidates
+    R-->>C: relayed verbatim
+
+    C->>A: WebRTC connects to A directly, using that answer
+    Note over C,A: gameplay now flows from client to world,<br/>and rustmine is not on that path
+```
+
+The client learns where to signal from the pong's source port, not from the
+advertisement, which is why the router needs one socket per world.
 
 ## Quick start
 
@@ -21,6 +55,9 @@ connection, and gameplay traffic flows directly from the client to that world.
 cargo run -- check --config config/rustmine.yaml   # validate and exit
 cargo run -- run   --config config/rustmine.yaml   # run the router
 ```
+
+The binary takes `--config` or `RUSTMINE_CONFIG` (default
+`/etc/rustmine/config.yaml`).
 
 While running:
 
@@ -32,8 +69,7 @@ While running:
   Advertisement fields are not parsed in v1, so `advertisement` is omitted; a
   backend's identity comes from its network ID and address.
 
-The binary takes `--config` or `RUSTMINE_CONFIG` (default
-`/etc/rustmine/config.yaml`).
+## Observability
 
 ### Metrics
 
@@ -97,9 +133,8 @@ Each backend lifecycle edge logs one `info` line, message `backend added` or
 | `removed` | `unreachable` | Stopped answering; still in its provider's set. |
 | `removed` | `gone` | Left its provider's set. |
 
-A world's **first** answer after `added`/`discovered` is not logged; only a
-return after going quiet is. Startup therefore stays one line per world.
-`network_id` is empty (`""`) until the world first answers.
+A world's **first** answer after `added`/`discovered` is not logged, so startup
+stays one line per world. `network_id` is empty (`""`) until that answer.
 
 A steady world logs nothing. A world whose network ID changes after a restart
 reads as `removed`/`unreachable` followed by `added`/`reachable` — but only if
@@ -170,10 +205,9 @@ the Docker provider is on it must join the socket's group (`--group-add`, or
 `group_add` in Compose); the socket is mounted read-only. No capabilities are
 needed.
 
-The image already contains this file at `/config/rustmine.yaml`, so the config
-`-v` is optional: it is how you override the shipped default. That default
-enables the Docker provider and leaves `static` commented out, so it starts
-without pointing at backends that do not exist.
+The image already contains the repository's `config/rustmine.yaml` at
+`/config/rustmine.yaml`, so the config `-v` is optional: it is how you override
+the shipped default.
 
 Each world keeps its own public UDP range for gameplay
 (`SERVER_UDP_PORTS=<public-ip>:<public-port>:<local-port>`) and publishes that
@@ -227,8 +261,8 @@ published UDP ranges, labels — is in
 
 ### Migrating from manymine
 
-- Set `TRANSPORT = "nethernet"`; the RakNet pin exists only to keep manymine
-  working and is no longer needed.
+- If set, drop `TRANSPORT`. NetherNet is the default in BDS
+  1.26.50+, and the RakNet pin existed only to keep manymine working.
 - Stop publishing `19132:19132/udp`. Under NetherNet that is signaling, and
   clients reach it through the router.
 - Set `SERVER_UDP_PORTS = "<lan-ip>:<public-range>:<local-range>"` and publish

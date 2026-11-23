@@ -54,9 +54,9 @@ let
 
       environment = {
         EULA = "TRUE";
-        # NetherNet is the default in BDS 1.26.50+; no more RakNet pin.
-        TRANSPORT = "nethernet";
-        # Newer BDS defaults allow-list=true; keep joins open as before.
+        # NetherNet is the default in BDS 1.26.50+, so TRANSPORT stays unset.
+        # An enabled but empty allow-list refuses every player, so set it
+        # explicitly; the value must be lowercase.
         ALLOW_LIST = "false";
         GAMEMODE = mode;
         DIFFICULTY = difficulty;
@@ -112,7 +112,7 @@ in
         interval = "2s";
         port = 7551;
         # Published ports are for runtimes that proxy container addresses (a VM
-        # on macOS). Linux routes them directly, so the defaults stay.
+        # on macOS). Linux routes them directly, so it stays unset here.
       };
 
       static = [ ];
