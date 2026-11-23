@@ -81,3 +81,34 @@ fn odd_names_do_not_confuse_the_diff() {
     assert_eq!(changes[0].backend, "wörld \"one\"\\two");
     assert!(backend_changes(std::slice::from_ref(&odd), std::slice::from_ref(&odd)).is_empty());
 }
+
+#[test]
+fn keying_uses_provider_as_well_as_name() {
+    let mut docker = backend("world", true);
+    docker.provider = "docker".into();
+    let changes = backend_changes(&[docker], &[backend("world", true)]);
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].provider, "docker");
+    assert_eq!(changes[0].event, LifecycleEvent::Removed);
+    assert_eq!(changes[0].reason, ChangeReason::Gone);
+    assert_eq!(changes[1].provider, "static");
+    assert_eq!(changes[1].event, LifecycleEvent::Added);
+    assert_eq!(changes[1].reason, ChangeReason::Discovered);
+}
+
+#[test]
+fn changes_are_sorted_by_name_then_provider() {
+    let changes = backend_changes(&[], &[backend("b", true), backend("a", true)]);
+    assert_eq!(changes[0].backend, "a");
+    assert_eq!(changes[1].backend, "b");
+}
+
+#[test]
+fn the_vocabulary_strings_are_exact() {
+    assert_eq!(LifecycleEvent::Added.as_str(), "added");
+    assert_eq!(LifecycleEvent::Removed.as_str(), "removed");
+    assert_eq!(ChangeReason::Discovered.as_str(), "discovered");
+    assert_eq!(ChangeReason::Reachable.as_str(), "reachable");
+    assert_eq!(ChangeReason::Unreachable.as_str(), "unreachable");
+    assert_eq!(ChangeReason::Gone.as_str(), "gone");
+}

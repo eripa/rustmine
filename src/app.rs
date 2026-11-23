@@ -60,6 +60,8 @@ struct Shared {
     registry: Arc<Mutex<Registry>>,
     reconciled: Arc<Mutex<HashSet<String>>>,
     provider_names: Arc<Vec<String>>,
+    /// Serialises status refreshes; see `refresh_status`.
+    refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl App {
@@ -105,6 +107,7 @@ impl App {
             registry: Arc::new(Mutex::new(Registry::new())),
             reconciled: Arc::new(Mutex::new(HashSet::new())),
             provider_names: Arc::new(provider_names),
+            refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
 
         Ok(App {
@@ -351,6 +354,12 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
 }
 
 async fn refresh_status(shared: &Shared) {
+    // Two callers race here: the 1 Hz ticker and `reconcile_once`. Each pass is
+    // a read-modify-write of the published snapshot, so overlapping passes would
+    // diff against the same previous snapshot and log one lifecycle edge twice.
+    // Hold the guard across the whole refresh; take no other lock first.
+    let _refresh = shared.refresh_lock.lock().await;
+
     let now = Instant::now();
     let previous = shared.status.snapshot();
     let specs = shared.specs.read().await.clone();
