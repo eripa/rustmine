@@ -32,6 +32,45 @@ While running:
   Advertisement fields are not parsed in v1, so `advertisement` is omitted; a
   backend's identity comes from its network ID and address.
 
+### Metrics
+
+`GET http://127.0.0.1:9101/metrics` — Prometheus text exposition, served on
+`status_listen` next to the endpoints above. It is loopback-bound exactly like
+`/status`; moving `status_listen` is how you expose it.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `rustmine_discovery_requests_total` | counter | — | Valid discovery requests received. |
+| `rustmine_responses_sent_total` | counter | — | Cached discovery responses sent to clients. |
+| `rustmine_signals_forwarded_total` | counter | — | Signaling datagrams forwarded. |
+| `rustmine_signals_dropped_total` | counter | `reason` | Signaling datagrams dropped, by reason. |
+| `rustmine_provider_reconcile_errors_total` | counter | `provider` | Provider reconciles that failed. |
+| `rustmine_connector_start_errors_total` | counter | `provider` | Connectors that could not be started. |
+| `rustmine_backend_address_conflicts_total` | counter | `provider` | Backends dropped because another backend owns their address. |
+| `rustmine_network_id_conflicts_total` | counter | — | Backends that reported a network ID another backend already claimed. |
+| `rustmine_probe_send_errors_total` | counter | `backend`, `provider` | Probe sends that failed. |
+| `rustmine_backend_reachable` | gauge 0/1 | `backend`, `provider` | Whether the backend is currently advertised. |
+| `rustmine_backend_last_seen_timestamp_seconds` | gauge | `backend`, `provider` | Unix time of the backend's last answer. |
+| `rustmine_provider_ready` | gauge 0/1 | `provider` | Whether the provider has reconciled at least once. |
+| `rustmine_provider_backends` | gauge | `provider` | Backends the provider last reported. |
+| `rustmine_ready` | gauge 0/1 | — | Whether every enabled provider has reconciled. |
+| `rustmine_build_info` | gauge, always 1 | `version` | Build information. |
+| `process_*` | from the Prometheus client | — | Linux builds only. |
+
+`reason` is one of `rate_limited`, `unknown_network_id`, `unknown_client`,
+`unexpected_source`, `unexpected_response`, `unparseable` or `send_failed`;
+`/status` reports `signals_dropped` as the sum over reasons. A backend removed
+from its provider loses its series instead of sticking at its last value.
+
+Example alerts:
+
+```promql
+max_over_time(rustmine_backend_reachable[5m]) == 0
+rustmine_provider_ready == 0
+rate(rustmine_provider_reconcile_errors_total[5m]) > 0
+sum by (reason) (rate(rustmine_signals_dropped_total[5m])) > 0
+```
+
 The binary takes `--config` or `RUSTMINE_CONFIG` (default
 `/etc/rustmine/config.yaml`).
 

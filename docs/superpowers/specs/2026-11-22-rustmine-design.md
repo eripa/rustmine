@@ -718,7 +718,7 @@ These are calls made in the design; overrule any of them.
    is accepted as a compatibility alias. Neither implies migration work.
 6. **IPv4 only.** The client's LAN discovery is `udp4`; no IPv6 listener in v1.
 7. **No Prometheus in v1.** `/status` JSON and counters first; a registry can
-   be added later.
+   be added later. Implemented in 2026-11-23-metrics-design.md.
 8. **No HTTP "Add Server" proxy in v1.**
 9. **Kubernetes is a designed seam, not v1 code.**
 10. **Worlds are bridge-networked; the router is on host networking.**
