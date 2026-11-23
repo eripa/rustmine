@@ -119,6 +119,8 @@ pub fn spawn_connector(
         socket,
         backend_addr,
         key: key.clone(),
+        backend: spec.name.clone(),
+        provider: spec.provider.clone(),
         probe_interval: cfg.probe_interval,
         state: Arc::clone(&state),
         clients,
@@ -151,6 +153,10 @@ struct Actor {
     socket: UdpSocket,
     backend_addr: SocketAddr,
     key: String,
+    /// The backend's configured display name, for metric labels.
+    backend: String,
+    /// The backend's provider, for metric labels.
+    provider: String,
     probe_interval: Duration,
     state: Arc<RwLock<BackendState>>,
     clients: Arc<ClientTable>,
@@ -161,9 +167,15 @@ struct Actor {
 }
 
 /// Claim a network ID for `key`; the first claimant keeps it.
-fn claim_network_id(index: &mut HashMap<u64, String>, id: u64, key: &str) -> bool {
+fn claim_network_id(
+    index: &mut HashMap<u64, String>,
+    id: u64,
+    key: &str,
+    counters: &Counters,
+) -> bool {
     match index.get(&id) {
         Some(existing) if existing != key => {
+            counters.network_id_conflicts.inc();
             tracing::warn!(
                 network_id = id,
                 kept = %existing,
@@ -200,6 +212,10 @@ impl Actor {
                         // outside its VM, say) is otherwise indistinguishable
                         // from a silent world, because nothing ever arrives.
                         Err(error) => {
+                            self.counters
+                                .probe_send_errors
+                                .with_label_values(&[&self.backend, &self.provider])
+                                .inc();
                             if !self.probe_send_failed.swap(true, Ordering::Relaxed) {
                                 tracing::warn!(
                                     backend = %self.backend_addr,
@@ -247,7 +263,7 @@ impl Actor {
                 {
                     index.remove(&previous);
                 }
-                claim_network_id(&mut index, sender_id, &self.key);
+                claim_network_id(&mut index, sender_id, &self.key, &self.counters);
             }
             Ok(ParsedDatagram::Message {
                 sender_id,
@@ -348,11 +364,13 @@ mod tests {
     #[test]
     fn a_network_id_is_claimed_by_one_connector_only() {
         let mut index = HashMap::new();
+        let counters = Counters::new();
 
-        assert!(claim_network_id(&mut index, 7, "static/a"));
-        assert!(!claim_network_id(&mut index, 7, "static/b"));
+        assert!(claim_network_id(&mut index, 7, "static/a", &counters));
+        assert!(!claim_network_id(&mut index, 7, "static/b", &counters));
         assert_eq!(index.get(&7).map(String::as_str), Some("static/a"));
+        assert_eq!(counters.network_id_conflicts.get(), 1);
 
-        assert!(claim_network_id(&mut index, 7, "static/a"));
+        assert!(claim_network_id(&mut index, 7, "static/a", &counters));
     }
 }

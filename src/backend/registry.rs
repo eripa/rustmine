@@ -1,6 +1,7 @@
 //! Unions provider results into one backend set.
 
 use crate::backend::spec::BackendSpec;
+use crate::status::Counters;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one reconcile changed.
@@ -32,7 +33,12 @@ impl Registry {
     /// The first backend to claim an address wins; a later one is dropped and
     /// logged. Provider failures are handled by the caller, which simply does
     /// not reconcile.
-    pub fn reconcile(&mut self, provider: &str, specs: Vec<BackendSpec>) -> ReconcileOutcome {
+    pub fn reconcile(
+        &mut self,
+        provider: &str,
+        specs: Vec<BackendSpec>,
+        counters: &Counters,
+    ) -> ReconcileOutcome {
         let mut outcome = ReconcileOutcome::default();
 
         let desired: BTreeMap<String, BackendSpec> = specs
@@ -54,6 +60,10 @@ impl Registry {
         let mut accepted: BTreeMap<String, BackendSpec> = BTreeMap::new();
         for (id, spec) in desired {
             if !used.insert(spec.address.clone()) {
+                counters
+                    .backend_address_conflicts
+                    .with_label_values(&[provider])
+                    .inc();
                 tracing::warn!(
                     provider,
                     id = %id,

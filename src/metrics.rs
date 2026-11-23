@@ -47,6 +47,21 @@ impl Metrics {
         registry
             .register(Box::new(counters.dropped_vec().clone()))
             .expect("register counter");
+        registry
+            .register(Box::new(counters.provider_reconcile_errors.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.connector_start_errors.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.backend_address_conflicts.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.network_id_conflicts.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.probe_send_errors.clone()))
+            .expect("register counter");
 
         #[cfg(target_os = "linux")]
         registry

@@ -61,3 +61,37 @@ async fn every_drop_reason_renders_and_sums_into_status() {
         DropReason::ALL.len() as u64
     );
 }
+
+#[tokio::test]
+async fn error_counters_render_with_labels() {
+    let metrics = Arc::new(Metrics::new());
+    let counters = metrics.counters();
+    counters
+        .provider_reconcile_errors
+        .with_label_values(&["docker"])
+        .inc();
+    counters
+        .connector_start_errors
+        .with_label_values(&["static"])
+        .inc();
+    counters
+        .backend_address_conflicts
+        .with_label_values(&["docker"])
+        .inc();
+    counters.network_id_conflicts.inc();
+    counters
+        .probe_send_errors
+        .with_label_values(&["world-a", "docker"])
+        .inc();
+
+    let (_, text) = scrape(&metrics).await;
+    for expected in [
+        "rustmine_provider_reconcile_errors_total{provider=\"docker\"} 1",
+        "rustmine_connector_start_errors_total{provider=\"static\"} 1",
+        "rustmine_backend_address_conflicts_total{provider=\"docker\"} 1",
+        "rustmine_network_id_conflicts_total 1",
+        "rustmine_probe_send_errors_total{backend=\"world-a\",provider=\"docker\"} 1",
+    ] {
+        assert!(text.contains(expected), "missing {expected} in {text}");
+    }
+}

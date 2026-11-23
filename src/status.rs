@@ -69,6 +69,16 @@ pub struct Counters {
     pub signals_forwarded: IntCounter,
     /// Signaling datagrams dropped, by reason.
     dropped: IntCounterVec,
+    /// Provider reconciles that failed, by provider.
+    pub provider_reconcile_errors: IntCounterVec,
+    /// Connectors that could not be started, by provider.
+    pub connector_start_errors: IntCounterVec,
+    /// Backends dropped because their address was already taken, by provider.
+    pub backend_address_conflicts: IntCounterVec,
+    /// Backends that reported a network ID another backend already claimed.
+    pub network_id_conflicts: IntCounter,
+    /// Probe sends that failed, by backend and provider.
+    pub probe_send_errors: IntCounterVec,
 }
 
 impl Counters {
@@ -98,6 +108,43 @@ impl Counters {
                 &["reason"],
             )
             .expect("valid rustmine_signals_dropped_total descriptor"),
+            provider_reconcile_errors: IntCounterVec::new(
+                Opts::new(
+                    "rustmine_provider_reconcile_errors_total",
+                    "Provider reconciles that failed, by provider.",
+                ),
+                &["provider"],
+            )
+            .expect("valid rustmine_provider_reconcile_errors_total descriptor"),
+            connector_start_errors: IntCounterVec::new(
+                Opts::new(
+                    "rustmine_connector_start_errors_total",
+                    "Connectors that could not be started, by provider.",
+                ),
+                &["provider"],
+            )
+            .expect("valid rustmine_connector_start_errors_total descriptor"),
+            backend_address_conflicts: IntCounterVec::new(
+                Opts::new(
+                    "rustmine_backend_address_conflicts_total",
+                    "Backends dropped because another backend already owns their address, by provider.",
+                ),
+                &["provider"],
+            )
+            .expect("valid rustmine_backend_address_conflicts_total descriptor"),
+            network_id_conflicts: IntCounter::new(
+                "rustmine_network_id_conflicts_total",
+                "Backends that reported a network ID another backend already claimed.",
+            )
+            .expect("valid rustmine_network_id_conflicts_total descriptor"),
+            probe_send_errors: IntCounterVec::new(
+                Opts::new(
+                    "rustmine_probe_send_errors_total",
+                    "Probe sends that failed, by backend and provider.",
+                ),
+                &["backend", "provider"],
+            )
+            .expect("valid rustmine_probe_send_errors_total descriptor"),
         }
     }
 

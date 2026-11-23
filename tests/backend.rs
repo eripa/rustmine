@@ -1,6 +1,7 @@
 use rustmine::backend::registry::Registry;
 use rustmine::backend::spec::{BackendProvider, BackendSpec};
 use rustmine::backend::static_list::StaticProvider;
+use rustmine::status::Counters;
 
 fn spec(provider: &str, id: &str, address: &str) -> BackendSpec {
     BackendSpec {
@@ -14,9 +15,22 @@ fn spec(provider: &str, id: &str, address: &str) -> BackendSpec {
 #[test]
 fn registry_replaces_one_provider_and_keeps_others() {
     let mut reg = Registry::new();
-    reg.reconcile("static", vec![spec("static", "a", "172.18.0.2:7551")]);
-    reg.reconcile("docker", vec![spec("docker", "b", "172.18.0.3:7551")]);
-    let out = reg.reconcile("static", vec![spec("static", "c", "172.18.0.4:7551")]);
+    let counters = Counters::new();
+    reg.reconcile(
+        "static",
+        vec![spec("static", "a", "172.18.0.2:7551")],
+        &counters,
+    );
+    reg.reconcile(
+        "docker",
+        vec![spec("docker", "b", "172.18.0.3:7551")],
+        &counters,
+    );
+    let out = reg.reconcile(
+        "static",
+        vec![spec("static", "c", "172.18.0.4:7551")],
+        &counters,
+    );
     assert_eq!(out.added.len(), 1);
     assert_eq!(out.removed.len(), 1);
     assert_eq!(reg.all().len(), 2);
@@ -25,10 +39,18 @@ fn registry_replaces_one_provider_and_keeps_others() {
 #[test]
 fn registry_dedupes_identical_addresses_deterministically() {
     let mut reg = Registry::new();
-    reg.reconcile("a", vec![spec("a", "z", "172.18.0.9:7551")]);
-    let out = reg.reconcile("b", vec![spec("b", "x", "172.18.0.9:7551")]);
+    let counters = Counters::new();
+    reg.reconcile("a", vec![spec("a", "z", "172.18.0.9:7551")], &counters);
+    let out = reg.reconcile("b", vec![spec("b", "x", "172.18.0.9:7551")], &counters);
     assert_eq!(out.added.len(), 0);
     assert_eq!(reg.all().len(), 1);
+    assert_eq!(
+        counters
+            .backend_address_conflicts
+            .with_label_values(&["b"])
+            .get(),
+        1
+    );
 }
 
 #[tokio::test]

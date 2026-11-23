@@ -190,12 +190,14 @@ impl App {
 pub async fn list_backends(config: &Config) -> anyhow::Result<Vec<BackendSpec>> {
     let (mut providers, _) = build_providers(config)?;
     let mut registry = Registry::new();
+    // Nothing is registered here, so these counters only serve reconcile.
+    let counters = Counters::new();
 
     for runtime in &mut providers {
         let name = runtime.provider.name();
         match runtime.provider.reconcile().await {
             Ok(specs) => {
-                registry.reconcile(name, specs);
+                registry.reconcile(name, specs, &counters);
             }
             Err(error) => {
                 tracing::warn!(provider = name, %error, "provider reconcile failed");
@@ -264,7 +266,7 @@ async fn reconcile_once(provider: &mut dyn BackendProvider, shared: &Shared) {
                 .registry
                 .lock()
                 .expect("registry lock poisoned")
-                .reconcile(name, specs);
+                .reconcile(name, specs, &shared.counters);
             apply_outcome(shared, &outcome).await;
             shared
                 .reconciled
@@ -273,6 +275,11 @@ async fn reconcile_once(provider: &mut dyn BackendProvider, shared: &Shared) {
                 .insert(name.to_string());
         }
         Err(error) => {
+            shared
+                .counters
+                .provider_reconcile_errors
+                .with_label_values(&[name])
+                .inc();
             tracing::warn!(
                 provider = name,
                 %error,
@@ -324,6 +331,11 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
                 shared.specs.write().await.insert(key, spec.clone());
             }
             Err(error) => {
+                shared
+                    .counters
+                    .connector_start_errors
+                    .with_label_values(&[&spec.provider])
+                    .inc();
                 tracing::warn!(
                     backend = %spec.address,
                     %error,
