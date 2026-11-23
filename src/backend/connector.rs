@@ -223,9 +223,7 @@ impl Actor {
         match parse(datagram) {
             Ok(ParsedDatagram::Response { sender_id, .. }) => {
                 if src != self.backend_addr {
-                    self.counters
-                        .signals_dropped
-                        .fetch_add(1, Ordering::Relaxed);
+                    self.counters.signals_dropped.inc();
                     tracing::debug!(
                         %src,
                         expected = %self.backend_addr,
@@ -267,18 +265,14 @@ impl Actor {
                         .await
                         .is_ok()
                     {
-                        self.counters
-                            .signals_forwarded
-                            .fetch_add(1, Ordering::Relaxed);
+                        self.counters.signals_forwarded.inc();
                     }
                 } else {
                     // This backend addressing a client: relay or drop.
                     match self.clients.get(&self.key, recipient_id, Instant::now()) {
                         Some(addr) => {
                             if self.socket.send_to(datagram, addr).await.is_ok() {
-                                self.counters
-                                    .signals_forwarded
-                                    .fetch_add(1, Ordering::Relaxed);
+                                self.counters.signals_forwarded.inc();
                                 tracing::debug!(
                                     sender_id,
                                     recipient_id,
@@ -288,9 +282,7 @@ impl Actor {
                             }
                         }
                         None => {
-                            self.counters
-                                .signals_dropped
-                                .fetch_add(1, Ordering::Relaxed);
+                            self.counters.signals_dropped.inc();
                         }
                     }
                 }
@@ -300,9 +292,7 @@ impl Actor {
                 // A reply the world did send and we could not read: the client is
                 // waiting for it, so make it countable and visible rather than
                 // dropping it silently.
-                self.counters
-                    .signals_dropped
-                    .fetch_add(1, Ordering::Relaxed);
+                self.counters.signals_dropped.inc();
                 tracing::debug!(
                     %src,
                     len = datagram.len(),
@@ -330,15 +320,13 @@ impl Actor {
                     .await
                     .is_ok()
                 {
-                    self.counters
-                        .signals_forwarded
-                        .fetch_add(1, Ordering::Relaxed);
+                    self.counters.signals_forwarded.inc();
                 }
                 true
             }
             Some(ConnectorCommand::SendTo { datagram, addr }) => {
                 if self.socket.send_to(&datagram, addr).await.is_ok() {
-                    self.counters.responses_sent.fetch_add(1, Ordering::Relaxed);
+                    self.counters.responses_sent.inc();
                 }
                 true
             }

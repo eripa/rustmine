@@ -35,6 +35,19 @@ impl Metrics {
             .register(Box::new(build_info))
             .expect("rustmine_build_info registers");
 
+        registry
+            .register(Box::new(counters.discovery_requests.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.responses_sent.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.signals_forwarded.clone()))
+            .expect("register counter");
+        registry
+            .register(Box::new(counters.signals_dropped.clone()))
+            .expect("register counter");
+
         #[cfg(target_os = "linux")]
         registry
             .register(Box::new(

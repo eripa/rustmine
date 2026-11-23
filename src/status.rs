@@ -8,33 +8,65 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Router, serve};
+use prometheus::IntCounter;
 use serde::Serialize;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-/// Process-wide event counters.
-#[derive(Debug, Default)]
+/// Process-wide event counters, registered in the metrics registry.
+#[derive(Debug)]
 pub struct Counters {
     /// Valid discovery requests received.
-    pub discovery_requests: AtomicU64,
+    pub discovery_requests: IntCounter,
     /// Cached discovery responses sent to clients.
-    pub responses_sent: AtomicU64,
+    pub responses_sent: IntCounter,
     /// Signaling datagrams forwarded.
-    pub signals_forwarded: AtomicU64,
+    pub signals_forwarded: IntCounter,
     /// Signaling datagrams dropped (unknown client, wrong backend, rate limit).
-    pub signals_dropped: AtomicU64,
+    pub signals_dropped: IntCounter,
 }
 
 impl Counters {
+    /// Create the counters; the metrics registry registers them.
+    pub fn new() -> Self {
+        Self {
+            discovery_requests: IntCounter::new(
+                "rustmine_discovery_requests_total",
+                "Valid discovery requests received.",
+            )
+            .expect("valid rustmine_discovery_requests_total descriptor"),
+            responses_sent: IntCounter::new(
+                "rustmine_responses_sent_total",
+                "Cached discovery responses sent to clients.",
+            )
+            .expect("valid rustmine_responses_sent_total descriptor"),
+            signals_forwarded: IntCounter::new(
+                "rustmine_signals_forwarded_total",
+                "Signaling datagrams forwarded.",
+            )
+            .expect("valid rustmine_signals_forwarded_total descriptor"),
+            signals_dropped: IntCounter::new(
+                "rustmine_signals_dropped_total",
+                "Signaling datagrams dropped.",
+            )
+            .expect("valid rustmine_signals_dropped_total descriptor"),
+        }
+    }
+
     /// Read every counter once.
     pub fn snapshot(&self) -> CounterSnapshot {
         CounterSnapshot {
-            discovery_requests: self.discovery_requests.load(Ordering::Relaxed),
-            responses_sent: self.responses_sent.load(Ordering::Relaxed),
-            signals_forwarded: self.signals_forwarded.load(Ordering::Relaxed),
-            signals_dropped: self.signals_dropped.load(Ordering::Relaxed),
+            discovery_requests: self.discovery_requests.get(),
+            responses_sent: self.responses_sent.get(),
+            signals_forwarded: self.signals_forwarded.get(),
+            signals_dropped: self.signals_dropped.get(),
         }
+    }
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

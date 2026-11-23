@@ -30,3 +30,14 @@ async fn metrics_endpoint_exposes_build_info_as_text() {
     assert!(text.contains(&expected), "{text}");
     assert!(text.starts_with("# HELP"), "not Prometheus text: {text}");
 }
+
+#[tokio::test]
+async fn counters_render_as_metrics() {
+    let metrics = Arc::new(Metrics::new());
+    metrics.counters().discovery_requests.inc_by(3);
+    let (_, text) = scrape(&metrics).await;
+    assert!(
+        text.contains("rustmine_discovery_requests_total 3"),
+        "{text}"
+    );
+}

@@ -6,7 +6,6 @@ use crate::status::Counters;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::{RwLock, watch};
@@ -81,23 +80,23 @@ async fn serve(
                 let now = Instant::now();
 
                 if !limiter.allow(src.ip(), now) {
-                    counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                    counters.signals_dropped.inc();
                     continue;
                 }
 
                 match parse(datagram) {
                     Ok(ParsedDatagram::Request { .. }) => {
-                        counters.discovery_requests.fetch_add(1, Ordering::Relaxed);
+                        counters.discovery_requests.inc();
                         advertise(&connectors, cfg.unreachable_after, now, src).await;
                     }
                     Ok(ParsedDatagram::Message { recipient_id, .. }) => {
                         forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
                     }
                     Ok(ParsedDatagram::Response { .. }) => {
-                        counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                        counters.signals_dropped.inc();
                     }
                     Err(error) => {
-                        counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+                        counters.signals_dropped.inc();
                         tracing::debug!(
                             %src,
                             len,
@@ -168,7 +167,7 @@ async fn forward(
                 .await;
         }
         None => {
-            counters.signals_dropped.fetch_add(1, Ordering::Relaxed);
+            counters.signals_dropped.inc();
         }
     }
 }
