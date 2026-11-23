@@ -2,7 +2,7 @@
 
 use crate::backend::connector::{ConnectorCommand, ConnectorHandle, NetworkIndex};
 use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, parse};
-use crate::status::Counters;
+use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -80,7 +80,7 @@ async fn serve(
                 let now = Instant::now();
 
                 if !limiter.allow(src.ip(), now) {
-                    counters.signals_dropped.inc();
+                    counters.dropped(DropReason::RateLimited);
                     continue;
                 }
 
@@ -93,10 +93,10 @@ async fn serve(
                         forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
                     }
                     Ok(ParsedDatagram::Response { .. }) => {
-                        counters.signals_dropped.inc();
+                        counters.dropped(DropReason::UnexpectedResponse);
                     }
                     Err(error) => {
-                        counters.signals_dropped.inc();
+                        counters.dropped(DropReason::Unparseable);
                         tracing::debug!(
                             %src,
                             len,
@@ -167,7 +167,7 @@ async fn forward(
                 .await;
         }
         None => {
-            counters.signals_dropped.inc();
+            counters.dropped(DropReason::UnknownNetworkId);
         }
     }
 }

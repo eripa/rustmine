@@ -8,10 +8,55 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Router, serve};
-use prometheus::IntCounter;
+use prometheus::{IntCounter, IntCounterVec, Opts};
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
+
+/// Why a signaling datagram was dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DropReason {
+    /// The source exceeded its discovery rate limit.
+    RateLimited,
+    /// No backend owns the datagram's recipient network ID.
+    UnknownNetworkId,
+    /// A backend addressed a client the connector does not know.
+    UnknownClient,
+    /// A discovery response arrived from somewhere other than the backend.
+    UnexpectedSource,
+    /// A discovery response arrived on the client-facing listener.
+    UnexpectedResponse,
+    /// A datagram did not parse.
+    Unparseable,
+    /// The connector could not send the datagram to its backend.
+    SendFailed,
+}
+
+impl DropReason {
+    /// Every reason, for registration and totals.
+    pub const ALL: [DropReason; 7] = [
+        DropReason::RateLimited,
+        DropReason::UnknownNetworkId,
+        DropReason::UnknownClient,
+        DropReason::UnexpectedSource,
+        DropReason::UnexpectedResponse,
+        DropReason::Unparseable,
+        DropReason::SendFailed,
+    ];
+
+    /// The stable `reason` label value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DropReason::RateLimited => "rate_limited",
+            DropReason::UnknownNetworkId => "unknown_network_id",
+            DropReason::UnknownClient => "unknown_client",
+            DropReason::UnexpectedSource => "unexpected_source",
+            DropReason::UnexpectedResponse => "unexpected_response",
+            DropReason::Unparseable => "unparseable",
+            DropReason::SendFailed => "send_failed",
+        }
+    }
+}
 
 /// Process-wide event counters, registered in the metrics registry.
 #[derive(Debug)]
@@ -22,8 +67,8 @@ pub struct Counters {
     pub responses_sent: IntCounter,
     /// Signaling datagrams forwarded.
     pub signals_forwarded: IntCounter,
-    /// Signaling datagrams dropped (unknown client, wrong backend, rate limit).
-    pub signals_dropped: IntCounter,
+    /// Signaling datagrams dropped, by reason.
+    dropped: IntCounterVec,
 }
 
 impl Counters {
@@ -45,21 +90,42 @@ impl Counters {
                 "Signaling datagrams forwarded.",
             )
             .expect("valid rustmine_signals_forwarded_total descriptor"),
-            signals_dropped: IntCounter::new(
-                "rustmine_signals_dropped_total",
-                "Signaling datagrams dropped.",
+            dropped: IntCounterVec::new(
+                Opts::new(
+                    "rustmine_signals_dropped_total",
+                    "Signaling datagrams dropped, by reason.",
+                ),
+                &["reason"],
             )
             .expect("valid rustmine_signals_dropped_total descriptor"),
         }
     }
 
+    /// Count one dropped datagram.
+    pub fn dropped(&self, reason: DropReason) {
+        self.dropped.with_label_values(&[reason.as_str()]).inc();
+    }
+
+    /// The drop counter vec, for registration.
+    pub fn dropped_vec(&self) -> &IntCounterVec {
+        &self.dropped
+    }
+
     /// Read every counter once.
     pub fn snapshot(&self) -> CounterSnapshot {
+        let signals_dropped = DropReason::ALL
+            .iter()
+            .map(|reason| {
+                self.dropped
+                    .get_metric_with_label_values(&[reason.as_str()])
+                    .map_or(0, |counter| counter.get())
+            })
+            .sum();
         CounterSnapshot {
             discovery_requests: self.discovery_requests.get(),
             responses_sent: self.responses_sent.get(),
             signals_forwarded: self.signals_forwarded.get(),
-            signals_dropped: self.signals_dropped.get(),
+            signals_dropped,
         }
     }
 }

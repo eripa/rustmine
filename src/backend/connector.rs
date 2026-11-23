@@ -3,7 +3,7 @@
 use crate::backend::spec::BackendSpec;
 use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
 use crate::router::client_table::ClientTable;
-use crate::status::Counters;
+use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -223,7 +223,7 @@ impl Actor {
         match parse(datagram) {
             Ok(ParsedDatagram::Response { sender_id, .. }) => {
                 if src != self.backend_addr {
-                    self.counters.signals_dropped.inc();
+                    self.counters.dropped(DropReason::UnexpectedSource);
                     tracing::debug!(
                         %src,
                         expected = %self.backend_addr,
@@ -266,6 +266,8 @@ impl Actor {
                         .is_ok()
                     {
                         self.counters.signals_forwarded.inc();
+                    } else {
+                        self.counters.dropped(DropReason::SendFailed);
                     }
                 } else {
                     // This backend addressing a client: relay or drop.
@@ -279,10 +281,12 @@ impl Actor {
                                     client = %addr,
                                     "relaying a backend signal to its client"
                                 );
+                            } else {
+                                self.counters.dropped(DropReason::SendFailed);
                             }
                         }
                         None => {
-                            self.counters.signals_dropped.inc();
+                            self.counters.dropped(DropReason::UnknownClient);
                         }
                     }
                 }
@@ -292,7 +296,7 @@ impl Actor {
                 // A reply the world did send and we could not read: the client is
                 // waiting for it, so make it countable and visible rather than
                 // dropping it silently.
-                self.counters.signals_dropped.inc();
+                self.counters.dropped(DropReason::Unparseable);
                 tracing::debug!(
                     %src,
                     len = datagram.len(),
@@ -321,6 +325,8 @@ impl Actor {
                     .is_ok()
                 {
                     self.counters.signals_forwarded.inc();
+                } else {
+                    self.counters.dropped(DropReason::SendFailed);
                 }
                 true
             }

@@ -1,6 +1,6 @@
 mod support;
 
-use rustmine::backend::connector::{ConnectorConfig, spawn_connector};
+use rustmine::backend::connector::{ConnectorCommand, ConnectorConfig, spawn_connector};
 use rustmine::backend::spec::BackendSpec;
 use rustmine::nethernet::codec::encode_response;
 use rustmine::router::client_table::ClientTable;
@@ -198,4 +198,39 @@ async fn connector_counts_message_for_unknown_client_as_dropped() {
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(counters.snapshot().signals_dropped, 1);
+}
+
+#[tokio::test]
+async fn a_forward_to_an_unroutable_backend_counts_send_failed() {
+    let counters = Arc::new(Counters::default());
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "gone".into(),
+            name: "gone".into(),
+            address: "255.255.255.255:7551".into(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        Arc::new(ClientTable::new(Duration::from_secs(60), 16)),
+        Arc::new(RwLock::new(HashMap::new())),
+        counters.clone(),
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        handle
+            .tx
+            .send(ConnectorCommand::Forward {
+                datagram: vec![0u8; 48],
+                client_addr: "127.0.0.1:9".parse().unwrap(),
+            })
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(counters.snapshot().signals_dropped, 2);
 }

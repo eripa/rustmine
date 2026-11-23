@@ -1,7 +1,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rustmine::metrics::Metrics;
-use rustmine::status::{StatusState, status_router};
+use rustmine::status::{DropReason, StatusState, status_router};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -39,5 +39,25 @@ async fn counters_render_as_metrics() {
     assert!(
         text.contains("rustmine_discovery_requests_total 3"),
         "{text}"
+    );
+}
+
+#[tokio::test]
+async fn every_drop_reason_renders_and_sums_into_status() {
+    let metrics = Arc::new(Metrics::new());
+    for reason in DropReason::ALL {
+        metrics.counters().dropped(reason);
+    }
+    let (_, text) = scrape(&metrics).await;
+    for reason in DropReason::ALL {
+        let expected = format!(
+            "rustmine_signals_dropped_total{{reason=\"{}\"}} 1",
+            reason.as_str()
+        );
+        assert!(text.contains(&expected), "missing {expected} in {text}");
+    }
+    assert_eq!(
+        metrics.counters().snapshot().signals_dropped,
+        DropReason::ALL.len() as u64
     );
 }

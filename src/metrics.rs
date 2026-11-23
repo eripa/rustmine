@@ -45,7 +45,7 @@ impl Metrics {
             .register(Box::new(counters.signals_forwarded.clone()))
             .expect("register counter");
         registry
-            .register(Box::new(counters.signals_dropped.clone()))
+            .register(Box::new(counters.dropped_vec().clone()))
             .expect("register counter");
 
         #[cfg(target_os = "linux")]
