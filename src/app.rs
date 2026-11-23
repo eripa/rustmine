@@ -11,7 +11,10 @@ use crate::config::Config;
 use crate::metrics::Metrics;
 use crate::router::client_table::ClientTable;
 use crate::router::discovery::{DiscoveryConfig, DiscoveryHandle, spawn_discovery_listener};
-use crate::status::{BackendStatus, Counters, ProviderStatus, StatusState, spawn_status_server};
+use crate::status::{
+    BackendStatus, Counters, LifecycleEvent, ProviderStatus, StatusState, backend_changes,
+    spawn_status_server,
+};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -349,6 +352,7 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
 
 async fn refresh_status(shared: &Shared) {
     let now = Instant::now();
+    let previous = shared.status.snapshot();
     let specs = shared.specs.read().await.clone();
     let connectors = shared.connectors.read().await.clone();
     let backends = collect_backends(
@@ -358,6 +362,22 @@ async fn refresh_status(shared: &Shared) {
         now,
     )
     .await;
+
+    for change in backend_changes(&previous.backends, &backends) {
+        let message = match change.event {
+            LifecycleEvent::Added => "backend added",
+            LifecycleEvent::Removed => "backend removed",
+        };
+        tracing::info!(
+            backend = %change.backend,
+            provider = %change.provider,
+            address = %change.address,
+            network_id = change.network_id.as_deref().unwrap_or(""),
+            event = change.event.as_str(),
+            reason = change.reason.as_str(),
+            "{message}"
+        );
+    }
 
     let reconciled = shared
         .reconciled

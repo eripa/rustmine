@@ -10,6 +10,7 @@ use axum::routing::get;
 use axum::{Router, serve};
 use prometheus::{IntCounter, IntCounterVec, Opts};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
@@ -240,6 +241,130 @@ pub struct BackendStatus {
     /// Best-effort advertisement fields.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advertisement: Option<serde_json::Value>,
+}
+
+/// The direction of a backend lifecycle change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifecycleEvent {
+    /// The backend became available.
+    Added,
+    /// The backend became unavailable.
+    Removed,
+}
+
+impl LifecycleEvent {
+    /// The stable `event` field value.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LifecycleEvent::Added => "added",
+            LifecycleEvent::Removed => "removed",
+        }
+    }
+}
+
+/// Why a backend lifecycle change happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeReason {
+    /// The backend appeared in the snapshot for the first time.
+    Discovered,
+    /// The backend answered again after being unreachable.
+    Reachable,
+    /// The backend stopped answering.
+    Unreachable,
+    /// The backend left its provider.
+    Gone,
+}
+
+impl ChangeReason {
+    /// The stable `reason` field value.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ChangeReason::Discovered => "discovered",
+            ChangeReason::Reachable => "reachable",
+            ChangeReason::Unreachable => "unreachable",
+            ChangeReason::Gone => "gone",
+        }
+    }
+}
+
+/// One backend lifecycle edge between two snapshots.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackendChange {
+    /// Direction of the change.
+    pub event: LifecycleEvent,
+    /// Why it changed.
+    pub reason: ChangeReason,
+    /// Display name.
+    pub backend: String,
+    /// Owning provider.
+    pub provider: String,
+    /// `host:port` of the backend's LAN listener.
+    pub address: String,
+    /// NetherNet network ID, when known.
+    pub network_id: Option<String>,
+}
+
+/// Diff two snapshots into the lifecycle edges between them.
+///
+/// Backends are identified by `(name, provider)`, so the same name under two
+/// providers stays distinct. The result is ordered by backend, then provider.
+pub fn backend_changes(
+    previous: &[BackendStatus],
+    current: &[BackendStatus],
+) -> Vec<BackendChange> {
+    let before: HashMap<(&str, &str), &BackendStatus> = previous
+        .iter()
+        .map(|backend| ((backend.name.as_str(), backend.provider.as_str()), backend))
+        .collect();
+
+    let mut changes = Vec::new();
+
+    for now in current {
+        match before.get(&(now.name.as_str(), now.provider.as_str())) {
+            None => changes.push(change(LifecycleEvent::Added, ChangeReason::Discovered, now)),
+            Some(before) if !before.reachable && now.reachable => {
+                changes.push(change(LifecycleEvent::Added, ChangeReason::Reachable, now));
+            }
+            Some(before) if before.reachable && !now.reachable => {
+                changes.push(change(
+                    LifecycleEvent::Removed,
+                    ChangeReason::Unreachable,
+                    now,
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+
+    let still_there: HashSet<(&str, &str)> = current
+        .iter()
+        .map(|backend| (backend.name.as_str(), backend.provider.as_str()))
+        .collect();
+
+    for gone in previous {
+        if !still_there.contains(&(gone.name.as_str(), gone.provider.as_str())) {
+            changes.push(change(LifecycleEvent::Removed, ChangeReason::Gone, gone));
+        }
+    }
+
+    changes.sort_by(|left, right| {
+        left.backend
+            .cmp(&right.backend)
+            .then_with(|| left.provider.cmp(&right.provider))
+    });
+
+    changes
+}
+
+fn change(event: LifecycleEvent, reason: ChangeReason, backend: &BackendStatus) -> BackendChange {
+    BackendChange {
+        event,
+        reason,
+        backend: backend.name.clone(),
+        provider: backend.provider.clone(),
+        address: backend.address.clone(),
+        network_id: backend.network_id.clone(),
+    }
 }
 
 /// Everything `/status` reports except counters.
