@@ -42,38 +42,53 @@
       });
 
       devShells = forSystems devSystems (pkgs: {
-        default = pkgs.mkShell {
-          packages = with pkgs; [
-            # Rust toolchain matching the project's requirements.
-            cargo
-            rustc
-            rustfmt
-            clippy
-            rust-analyzer
+        default =
+          let
+            # The LLVM rustc was built against: nixpkgs' rustc ships no
+            # llvm-tools-preview, and pkgs.llvmPackages.llvm can be a different
+            # major, whose llvm-profdata refuses rustc's profile format.
+            llvm = pkgs.rustPlatform.rust.rustc.llvmPackages.llvm;
+          in
+          pkgs.mkShell {
+            packages = with pkgs; [
+              # Rust toolchain matching the project's requirements.
+              cargo
+              rustc
+              rustfmt
+              clippy
+              rust-analyzer
 
-            # Task runner the repository uses.
-            just
+              # Task runner the repository uses.
+              just
 
-            # Needed by the two-world lab and the health/status workflow.
-            docker-client
-            curl
-            jq
-            coreutils
+              # Needed by the two-world lab and the health/status workflow.
+              docker-client
+              curl
+              jq
+              coreutils
 
-            # Build-time helpers some crypto/HTTP crates expect.
-            cmake
-            pkg-config
-            perl
-          ];
+              # Build-time helpers some crypto/HTTP crates expect.
+              cmake
+              pkg-config
+              perl
 
-          shellHook = ''
-            echo "rustmine dev shell"
-            echo "  cargo test                                  # unit + integration tests"
-            echo "  cargo run -- check --config config/rustmine.yaml"
-            echo "  cargo run -- run   --config config/rustmine.yaml"
-            echo "  just lab                                    # needs a Docker daemon and DOCKER_GID"
-          '';
-        };
+              # `llvm` here is the let binding above, not pkgs.llvm.
+              cargo-llvm-cov
+              llvm
+            ];
+
+            LLVM_COV = "${llvm}/bin/llvm-cov";
+            LLVM_PROFDATA = "${llvm}/bin/llvm-profdata";
+
+            shellHook = ''
+              echo "rustmine dev shell"
+              echo "  cargo test                                  # unit + integration tests"
+              echo "  just coverage                               # test coverage table"
+              echo "  cargo run -- check --config config/rustmine.yaml"
+              echo "  cargo run -- run   --config config/rustmine.yaml"
+              echo "  just lab                                    # needs a Docker daemon and DOCKER_GID"
+            '';
+          };
       });
 
       nixosModules.default =
