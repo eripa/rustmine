@@ -47,10 +47,14 @@ Never edit it by hand; edit the submodule and run `just sync`.
 ```bash
 just build      # cargo build
 just test       # cargo test — unit and integration tests
+just coverage   # cargo llvm-cov — per-file table (add --html for a report)
 just fmt        # cargo fmt --check
 just clippy     # cargo clippy --all-targets -- -D warnings
 just sync       # regenerate .github/skills from the submodules
 ```
+
+Coverage is measured, not gated: nothing fails on a percentage. CI runs the same
+command and attaches the table, `lcov.info` and an HTML report to the run.
 
 Nix users can skip installation entirely: `nix develop`, then the same `cargo`
 commands.
