@@ -44,7 +44,10 @@ checkout.
   the ones rustc itself was built against.
 - Every action is pinned to a full commit SHA; `permissions: {}` at workflow level,
   each job granting only what it needs.
-- `cargo-llvm-cov` 0.9.2 is the version nixpkgs ships; CI pins the same.
+- `cargo-llvm-cov` 0.9.1 is the version the locked nixpkgs ships (`flake.lock`
+  pins a revision whose `cargo-llvm-cov` is 0.9.1, not the 0.9.2 on current
+  master); CI pins the same 0.9.1, and a `flake.lock` bump that brings a newer
+  version bumps the CI pin in the same commit.
 - Baseline measured on this commit: about 87.6% lines and 83.6% regions over 99
   tests (the figures drift a few tenths between runs).
 
@@ -69,10 +72,10 @@ chosen over a nightly-scheduled job, which would leave pull requests unmeasured.
 
 ### Tool and version
 
-`cargo-llvm-cov` 0.9.2, both in the dev shell (from nixpkgs) and in CI (from the
-tool's own release binaries). `rustup component add llvm-tools-preview` where
-rustup is the toolchain source; the nix shell supplies the same binaries from its
-own LLVM.
+`cargo-llvm-cov` 0.9.1, both in the dev shell (from the locked nixpkgs) and in CI
+(from the tool's own release binaries). `rustup component add llvm-tools-preview`
+where rustup is the toolchain source; the nix shell supplies the same binaries
+from its own LLVM.
 
 ### `flake.nix` — dev shell
 
@@ -127,7 +130,7 @@ cargo-llvm-cov's per-file table with missed-line counts; `--html`,
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@18101caa61cb89118e2ee749786f33c6d1f8a8cb # v2.90.9
         with:
-          tool: cargo-llvm-cov@0.9.2
+          tool: cargo-llvm-cov@0.9.1
       - name: Run the suite under instrumentation
         run: cargo llvm-cov --locked --no-report
       - name: Summarise
@@ -160,7 +163,7 @@ calls.
 
 `taiki-e/install-action` pulls the release binaries and is what rust-lang's
 repositories use; the alternative, `cargo install cargo-llvm-cov --locked
---version 0.9.2`, adds no action but costs roughly a minute per run.
+--version 0.9.1`, adds no action but costs roughly a minute per run.
 
 The job is blocking in the ordinary sense — it goes red when the tests fail — and
 carries no `continue-on-error`. It does not gate on a percentage.
