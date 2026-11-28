@@ -45,6 +45,7 @@ async fn connector_probes_backend_and_relays_backend_message_to_client() {
         index.clone(),
         Arc::new(Counters::default()),
     )
+    .await
     .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -92,6 +93,7 @@ async fn connector_ignores_a_discovery_response_from_a_stranger() {
         Arc::new(RwLock::new(HashMap::new())),
         Arc::new(Counters::default()),
     )
+    .await
     .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -140,6 +142,7 @@ async fn connector_probes_with_a_nonzero_sender_id() {
         Arc::new(RwLock::new(HashMap::new())),
         Arc::new(Counters::default()),
     )
+    .await
     .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -181,6 +184,7 @@ async fn connector_counts_message_for_unknown_client_as_dropped() {
         Arc::new(RwLock::new(HashMap::new())),
         counters.clone(),
     )
+    .await
     .unwrap();
 
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -220,6 +224,7 @@ async fn a_forward_to_an_unroutable_backend_counts_send_failed() {
         Arc::new(RwLock::new(HashMap::new())),
         counters.clone(),
     )
+    .await
     .unwrap();
 
     for _ in 0..2 {

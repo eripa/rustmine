@@ -249,6 +249,7 @@ impl TestRouter {
                 Arc::clone(&index),
                 Arc::clone(&counters),
             )
+            .await
             .expect("connector starts");
             specs.insert(handle.key.clone(), spec);
             connectors.write().await.insert(handle.key.clone(), handle);
