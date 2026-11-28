@@ -331,7 +331,9 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
             Arc::clone(&shared.clients),
             Arc::clone(&shared.index),
             Arc::clone(&shared.counters),
-        ) {
+        )
+        .await
+        {
             Ok(handle) => {
                 shared.connectors.write().await.insert(key.clone(), handle);
                 shared.specs.write().await.insert(key, spec.clone());

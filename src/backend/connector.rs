@@ -5,7 +5,7 @@ use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, pars
 use crate::router::client_table::ClientTable;
 use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -94,14 +94,14 @@ impl ConnectorHandle {
 }
 
 /// Bind a socket for `spec` and start probing and relaying.
-pub fn spawn_connector(
+pub async fn spawn_connector(
     spec: BackendSpec,
     cfg: ConnectorConfig,
     clients: Arc<ClientTable>,
     index: NetworkIndex,
     counters: Arc<Counters>,
 ) -> anyhow::Result<ConnectorHandle> {
-    let backend_addr = resolve(&spec.address)?;
+    let backend_addr = resolve(&spec.address).await?;
     let bind_ip = cfg
         .advertise_address
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
@@ -139,12 +139,12 @@ pub fn spawn_connector(
 }
 
 /// Parse `host:port`, resolving a hostname if needed.
-fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
+async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
     if let Ok(addr) = address.parse() {
         return Ok(addr);
     }
-    address
-        .to_socket_addrs()?
+    tokio::net::lookup_host(address)
+        .await?
         .next()
         .ok_or_else(|| anyhow::anyhow!("backend address {address} did not resolve"))
 }
@@ -360,6 +360,14 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_hostname_is_resolved_without_blocking() {
+        // spawn_connector awaits this on the provider task, so it must use the
+        // async resolver rather than std::net::ToSocketAddrs.
+        let addr = resolve("localhost:7551").await.expect("localhost resolves");
+        assert_eq!(addr.port(), 7551);
+    }
 
     #[test]
     fn a_network_id_is_claimed_by_one_connector_only() {
