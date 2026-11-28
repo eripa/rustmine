@@ -39,8 +39,10 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
+            arch: amd64
             os: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
+            arch: arm64
             os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,21 +64,38 @@ jobs:
           cp config/rustmine.yaml "dist/${pkg}/"
           tar -C dist -czf "dist/${pkg}.tar.gz" "${pkg}"
           rm -rf "dist/${pkg}"
+      - name: Stage the binary for the image build
+        run: |
+          cp "target/${{ matrix.target }}/release/rustmine" "dist/rustmine-linux-${{ matrix.arch }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rustmine-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
+      # The image job merges both architectures into one manifest, so the raw
+      # binaries travel alongside the tarballs rather than inside them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.arch }}
+          path: dist/rustmine-linux-${{ matrix.arch }}
+          if-no-files-found: error
 
   image:
     name: image (ghcr.io)
-    needs: verify
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The binaries come from the native builds above, so the multi-arch
+      # image copies them rather than compiling aarch64 under emulation.
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
       - name: Image tags
         id: tags
         run: |
@@ -101,6 +120,8 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: prebuilt
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
 
@@ -114,6 +135,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          # Only the tarballs belong in the release; the raw binaries are an
+          # input to the image job.
+          pattern: rustmine-*
           path: dist
           merge-multiple: true
       - name: Checksums
