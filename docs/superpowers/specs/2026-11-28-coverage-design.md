@@ -45,7 +45,8 @@ checkout.
 - Every action is pinned to a full commit SHA; `permissions: {}` at workflow level,
   each job granting only what it needs.
 - `cargo-llvm-cov` 0.9.2 is the version nixpkgs ships; CI pins the same.
-- Baseline measured on this commit: 87.63% lines, 83.54% regions, 97 tests green.
+- Baseline measured on this commit: about 87.6% lines and 83.6% regions over 99
+  tests (the figures drift a few tenths between runs).
 
 ## Approaches considered
 
