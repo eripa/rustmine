@@ -10,6 +10,12 @@ REPORT.md
 # Rust build output.
 /target
 
+# Local analysis artifacts: audit dossiers, review runs, rendered
+# walkthroughs. Scratch material, never part of the release.
+/audit-context/
+/.review-talkthrough/
+/.rust-review-results/
+
 # direnv / nix build output.
 /.direnv/
 /result

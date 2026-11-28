@@ -1,0 +1,6 @@
+# Normalise line endings on checkout so the fixtures and sources stay
+# byte-identical regardless of the contributor's platform.
+* text=auto eol=lf
+
+*.hex text
+*.tar.gz binary
