@@ -35,9 +35,12 @@ impl ClientTable {
         let key = (backend.to_string(), client_id);
 
         if !entries.contains_key(&key) && entries.len() >= self.capacity {
+            // Compare on borrowed keys so the scan allocates nothing; the
+            // client id is sender-chosen, so a full table must stay cheap to
+            // insert into. Only the winning key is cloned.
             let oldest = entries
                 .iter()
-                .min_by_key(|(key, entry)| (entry.seen, (*key).clone()))
+                .min_by_key(|(key, entry)| (entry.seen, key.0.as_str(), key.1))
                 .map(|(key, _)| key.clone());
             if let Some(oldest) = oldest {
                 entries.remove(&oldest);
