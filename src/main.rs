@@ -1,5 +1,7 @@
 //! Binary entry point.
 
+#![forbid(unsafe_code)]
+
 use anyhow::{Context, Result};
 use clap::Parser;
 use rustmine::app::App;
