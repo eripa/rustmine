@@ -1,0 +1,34 @@
+# cargo-deny policy: run with `cargo deny check` (CI runs it on every push).
+#
+# The allowlist is the set of permissive licenses actually present in
+# Cargo.lock. Adding a dependency under any other license fails the build, so a
+# copyleft crate cannot slip into a release unnoticed.
+
+[advisories]
+version = 2
+# Fail on advisories with a known fix path; yanked crates are reported, not
+# fatal, so a lockfile refresh does not wedge an otherwise unaffected build.
+yanked = "warn"
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unlicense",
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

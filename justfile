@@ -38,6 +38,17 @@ fmt:
 clippy:
     cargo clippy --all-targets -- -D warnings
 
+# Check formatting, lint, test, and the dependency policy — what CI runs.
+check: fmt clippy test deny
+
+# Check dependency licenses, advisories, and sources against deny.toml.
+deny:
+    cargo deny check
+
+# Build the API documentation.
+doc:
+    cargo doc --no-deps
+
 # Build the container image.
 docker:
     docker build -t rustmine:dev .
