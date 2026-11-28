@@ -49,6 +49,36 @@ sequenceDiagram
 The client learns where to signal from the pong's source port, not from the
 advertisement, which is why the router needs one socket per world.
 
+## Install
+
+Prebuilt Linux binaries (x86_64 and aarch64) are attached to every
+[release](https://github.com/eripa/rustmine/releases), with a `SHA256SUMS`
+file. The example below pins `v0.1.0`; substitute the current tag.
+
+```bash
+curl -LO https://github.com/eripa/rustmine/releases/download/v0.1.0/rustmine-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf rustmine-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd rustmine-v0.1.0-x86_64-unknown-linux-gnu
+./rustmine check --config rustmine.yaml
+```
+
+The same tag publishes the container image to GHCR:
+
+```bash
+docker run --rm ghcr.io/eripa/rustmine:v0.1.0 check --config /config/rustmine.yaml
+```
+
+From source (Rust 1.88 or newer):
+
+```bash
+git clone https://github.com/eripa/rustmine.git
+cd rustmine
+cargo build --release
+```
+
+The submodules under `vendor/` are agent skills, not build inputs — a plain
+clone builds. `just init` fetches them if you also want the chat skills.
+
 ## Quick start
 
 ```bash
@@ -196,8 +226,11 @@ docker run --network host \
   --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$PWD/config/rustmine.yaml:/config/rustmine.yaml:ro" \
-  rustmine:dev
+  ghcr.io/eripa/rustmine:v0.1.0
 ```
+
+`just docker` builds the same image locally as `rustmine:dev`, for a tree you
+have modified.
 
 `--network host` is required to receive LAN broadcasts on UDP 7551 and to
 reach the worlds' bridge addresses. The image runs as a non-root user, so when
@@ -490,3 +523,20 @@ recipient network IDs, and it constructs only its own discovery requests. A
 signaling payload it cannot interpret — a world answering a rejected offer sends
 an empty one — is still relayed by recipient ID. SDP
 contents, player names, and XUIDs are never logged.
+
+## Contributing
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
+the toolchain, the lab, the commit convention, and the sign-off that goes with
+a public-domain project. Security problems go to [SECURITY.md](SECURITY.md),
+not to the issue tracker.
+
+## License
+
+This is free and unencumbered software released into the public domain under
+the [Unlicense](LICENSE). Do what you like with it; there is no warranty.
+
+Third-party components keep their own terms: the agent skills under `vendor/`
+(`superpowers`, `unslop`) are MIT-licensed, and every crate in `Cargo.lock`
+carries its own license — `deny.toml` lists the permissive set this project
+accepts.
