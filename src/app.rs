@@ -311,7 +311,7 @@ async fn apply_outcome(shared: &Shared, outcome: &ReconcileOutcome) {
     for spec in outcome.added.iter().chain(outcome.updated.iter()) {
         let key = backend_key(spec);
 
-        if refuses_self_reference(spec, shared.listen) {
+        if refuses_self_reference(spec, shared.listen).await {
             tracing::error!(
                 backend = %spec.address,
                 "static backend points at this router; refusing to probe it"
@@ -470,8 +470,8 @@ pub async fn collect_backends(
 /// the router's network namespace treats as local: under Docker Desktop's host
 /// networking every bridge address is bound to the VM's namespace, so the bind
 /// probe in [`is_self_referential`] cannot tell a world from the router there.
-fn refuses_self_reference(spec: &BackendSpec, listen: SocketAddr) -> bool {
-    spec.provider == "static" && is_self_referential(&spec.address, listen)
+async fn refuses_self_reference(spec: &BackendSpec, listen: SocketAddr) -> bool {
+    spec.provider == "static" && is_self_referential(&spec.address, listen).await
 }
 
 fn backend_key(spec: &BackendSpec) -> String {
@@ -482,15 +482,16 @@ fn backend_key(spec: &BackendSpec) -> String {
 ///
 /// Binding a socket to an address only succeeds when the address is assigned
 /// locally, which catches LAN aliases and hostnames a string comparison cannot.
-fn is_self_referential(address: &str, listen: SocketAddr) -> bool {
-    use std::net::ToSocketAddrs;
-
-    let resolved = address.parse::<SocketAddr>().ok().or_else(|| {
-        address
-            .to_socket_addrs()
+async fn is_self_referential(address: &str, listen: SocketAddr) -> bool {
+    let resolved = match address.parse::<SocketAddr>() {
+        Ok(addr) => Some(addr),
+        // Resolve asynchronously: a hostname whose lookup takes seconds must
+        // not pin a runtime worker for the length of the resolver timeout.
+        Err(_) => tokio::net::lookup_host(address)
+            .await
             .ok()
-            .and_then(|mut addrs| addrs.next())
-    });
+            .and_then(|mut addrs| addrs.next()),
+    };
 
     let Some(addr) = resolved else { return false };
     if addr.port() != listen.port() {
@@ -504,17 +505,26 @@ fn is_self_referential(address: &str, listen: SocketAddr) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn self_reference_is_detected_for_local_addresses_on_the_listen_port() {
+    #[tokio::test]
+    async fn self_reference_is_detected_for_local_addresses_on_the_listen_port() {
         let listen: SocketAddr = "0.0.0.0:7551".parse().unwrap();
 
-        assert!(is_self_referential("127.0.0.2:7551", listen));
-        assert!(!is_self_referential("127.0.0.2:7552", listen));
-        assert!(!is_self_referential("192.0.2.10:7551", listen));
+        assert!(is_self_referential("127.0.0.2:7551", listen).await);
+        assert!(!is_self_referential("127.0.0.2:7552", listen).await);
+        assert!(!is_self_referential("192.0.2.10:7551", listen).await);
     }
 
-    #[test]
-    fn only_static_entries_are_refused_as_self_referential() {
+    #[tokio::test]
+    async fn a_hostname_for_this_host_is_detected_without_blocking() {
+        let listen: SocketAddr = "0.0.0.0:7551".parse().unwrap();
+
+        // The hostname path must resolve without blocking the runtime; this is
+        // the case that used to call std::net::ToSocketAddrs inline.
+        assert!(is_self_referential("localhost:7551", listen).await);
+    }
+
+    #[tokio::test]
+    async fn only_static_entries_are_refused_as_self_referential() {
         let listen: SocketAddr = "0.0.0.0:7551".parse().unwrap();
         let discovered = BackendSpec {
             provider: "docker".to_string(),
@@ -524,7 +534,7 @@ mod tests {
         };
 
         assert!(
-            !refuses_self_reference(&discovered, listen),
+            !refuses_self_reference(&discovered, listen).await,
             "a discovered backend on a locally bound address must still be probed"
         );
 
@@ -532,6 +542,6 @@ mod tests {
             provider: "static".to_string(),
             ..discovered
         };
-        assert!(refuses_self_reference(&configured, listen));
+        assert!(refuses_self_reference(&configured, listen).await);
     }
 }
