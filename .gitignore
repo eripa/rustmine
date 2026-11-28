@@ -10,6 +10,9 @@ REPORT.md
 # Rust build output.
 /target
 
+# Release staging: the workflow materialises the binaries and tarballs here.
+/dist/
+
 # Local analysis artifacts: audit dossiers, review runs, rendered
 # walkthroughs. Scratch material, never part of the release.
 /audit-context/
