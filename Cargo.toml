@@ -25,7 +25,7 @@ bollard = { version = "0.21.1", default-features = false, features = ["pipe", "r
 cipher = "0.4"
 clap = { version = "4.6.9", features = ["derive", "env"] }
 hex = "0.4.3"
-hmac = "0.12"
+hmac = "0.13"
 humantime-serde = "1.1.1"
 prometheus = { version = "0.14", default-features = false, features = ["process"] }
 serde = { version = "1.0.229", features = ["derive"] }
