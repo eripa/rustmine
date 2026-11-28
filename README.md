@@ -528,9 +528,8 @@ contents, player names, and XUIDs are never logged.
 ## Contributing
 
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
-the toolchain, the lab, the commit convention, and the sign-off that goes with
-a public-domain project. Security problems go to [SECURITY.md](SECURITY.md),
-not to the issue tracker.
+the toolchain, the lab and the commit convention. Security problems go to
+[SECURITY.md](SECURITY.md), not to the issue tracker.
 
 ## License
 

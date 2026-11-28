@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-`rustmine` is pre-1.0. Only the latest release receives fixes; there are no
-maintained back-branches yet. Upgrade to the newest tag before reporting.
+`rustmine` is pre-1.0 and untagged. There are no maintained back-branches;
+`main` is the only branch, and the only one a report can be about.
 
 ## Reporting a vulnerability
 
@@ -11,8 +11,7 @@ Please do **not** open a public issue, draft PR, or discussion for a security
 problem.
 
 - Preferred: GitHub's private vulnerability reporting on this repository
-  (Security → Report a vulnerability). If the button is not there, the
-  maintainer has not finished enabling it — fall back to email.
+  (Security → Report a vulnerability).
 - Email: `github-comms@ripa.io`, with `rustmine security` in the subject.
 
 Include the version (`rustmine --version` or the image tag), the config you
@@ -20,8 +19,10 @@ ran with (redact network IDs and socket paths if they matter), a minimal
 reproduction, and the impact you believe it has. If you have a suggested fix,
 say so — a patch or a failing test is the most useful thing you can attach.
 
-Expect an acknowledgement within about seven days and a fix released in the
-next tag. Credit is given in the release notes unless you ask otherwise.
+`rustmine` is a spare-time project released under the Unlicense, with no
+warranty and no support commitment. Reports are read on a best-effort basis;
+no response time, fix or timeline is promised. If a fix ships, credit goes in
+the release notes unless you ask otherwise.
 
 ## Attack surface worth knowing
 

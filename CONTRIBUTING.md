@@ -92,10 +92,9 @@ codec, add a fixture for the new shape rather than loosening an assertion.
 - One logical change per commit. The history reads as
   `type(scope): summary` — `fix(docker):`, `feat(logs):`, `docs:` — with a body
   that explains the failure being fixed when it is not obvious.
-- Sign off your commits (`git commit -s`). `rustmine` is released into the
-  public domain under the [Unlicense](LICENSE), and the sign-off is your
-  statement that you have the right to contribute the code on those terms.
-  There is no CLA and no copyright assignment.
+- No sign-off trailer and no CLA. `rustmine` is released into the public domain
+  under the [Unlicense](LICENSE): there is nothing to assign, and opening the
+  pull request is enough.
 - Open the pull request against `main`. Describe the problem before the
   solution, and say how you verified it — a failing test that now passes is
   worth more than a paragraph.
