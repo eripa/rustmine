@@ -1,9 +1,44 @@
 mod support;
 
-use rustmine::nethernet::codec::ParsedDatagram;
+use rustmine::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
 use rustmine::nethernet::message::SignalKind;
 use std::time::Duration;
 use support::{FakeBackend, FakeClient, TestRouter};
+
+#[tokio::test]
+async fn repeated_discovery_requests_cannot_multiply_into_unbounded_replies() {
+    let mut backends = Vec::new();
+    for id in 1..=5 {
+        backends.push(FakeBackend::start(id).await);
+    }
+    let refs: Vec<&FakeBackend> = backends.iter().collect();
+    let router = TestRouter::start(&refs).await;
+    router.wait_for_network_ids(&[1, 2, 3, 4, 5]).await;
+
+    // One source, many requests, no waiting between them: the cheapest way to
+    // turn a small request into N replies per backend.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let request = encode_request(9);
+    for _ in 0..40 {
+        socket.send_to(&request, router.addr).await.unwrap();
+    }
+
+    let mut replies = 0;
+    let mut buf = vec![0u8; MAX_DATAGRAM];
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(150);
+    while let Ok(Ok((len, _))) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await
+    {
+        if parse(&buf[..len]).is_ok() {
+            replies += 1;
+        }
+    }
+
+    assert!(
+        replies <= 60,
+        "one source got {replies} replies for 40 requests across 5 backends; the \
+         per-source budget should charge the fan-out, keeping replies near the token rate"
+    );
+}
 
 #[tokio::test]
 async fn one_request_gets_one_pong_per_reachable_backend_from_distinct_ports() {
