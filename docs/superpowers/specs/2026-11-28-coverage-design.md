@@ -158,8 +158,8 @@ cargo-llvm-cov's per-file table with missed-line counts; `--html`,
 
 Two-phase on purpose: the suite runs once under instrumentation
 (`--no-report`), and the report commands read the same profile data. `--html` and
-`--lcov` cannot be combined in one invocation (verified against 0.9.2), hence two
-calls.
+`--lcov` cannot be combined in one invocation (checked with 0.9.2; the dev shell
+and CI pin 0.9.1), hence two calls.
 
 `taiki-e/install-action` pulls the release binaries and is what rust-lang's
 repositories use; the alternative, `cargo install cargo-llvm-cov --locked
