@@ -1,11 +1,11 @@
 # rustmine
 
-A **NetherNet LAN discovery and signaling multiplexer** for Bedrock Dedicated
-Server (BDS) 1.26.50 and later.
+Puts every world on your Bedrock server into one LAN Games list, without
+proxying gameplay. Under the hood it is a NetherNet LAN discovery and signaling
+multiplexer for Bedrock Dedicated Server (BDS) 1.26.50 and later.
 
-`rustmine` restores the "one list, many worlds" experience that
-[`manymine`](https://github.com/dmreiland/manymine) provided under RakNet.
-Bedrock clients discover LAN worlds over UDP 7551; a
+`rustmine` restores what [`manymine`](https://github.com/dmreiland/manymine)
+provided under RakNet. Bedrock clients discover LAN worlds over UDP 7551; a
 world replies with an opaque advertisement and no address or port, and the
 client then signals to the pong's source address. `rustmine` answers one
 discovery request with one pong per configured world, from a dedicated socket
@@ -18,7 +18,7 @@ connection, and gameplay traffic flows directly from the client to that world.
 
 ## How it works
 
-Two worlds shown; every configured world gets the same treatment.
+The diagram shows two worlds; every configured world follows the same path.
 
 ```mermaid
 sequenceDiagram
@@ -126,7 +126,7 @@ authentication, so anything that can reach the listener can read every series.
 | `rustmine_provider_backends` | gauge | `provider` | Backends the provider last reported. |
 | `rustmine_ready` | gauge 0/1 | — | Whether every enabled provider has reconciled. |
 | `rustmine_build_info` | gauge, always 1 | `version` | Build information. |
-| `process_*` | from `ProcessCollector` | — | Linux builds only. |
+| `process_*` | gauge / counter | — | From `ProcessCollector`; Linux builds only. |
 
 `reason` is one of `rate_limited`, `unknown_network_id`, `unknown_client`,
 `unexpected_source`, `unexpected_response`, `unparseable` or `send_failed`;
@@ -230,8 +230,8 @@ docker run --network host \
   ghcr.io/eripa/rustmine:v0.1.0
 ```
 
-`just docker` builds the same image locally as `rustmine:dev`, for a tree you
-have modified.
+`just docker` builds the same image locally as `rustmine:dev` if you have
+modified your checkout.
 
 `--network host` is required to receive LAN broadcasts on UDP 7551 and to
 reach the worlds' bridge addresses. The image runs as a non-root user, so when
@@ -366,9 +366,10 @@ its log at `target/lab-router.log`.
 
 `just lab-container` runs the router from the packaged image instead
 (`docker-compose.lab-router.yaml` merged with the worlds), which is the
-`§9.1` deployment shape: distroless, nonroot, `cap_drop: [ALL]`, host
-networking, and the Docker socket's group. It only makes sense where a container
-can share the LAN interface. That variant needs `DOCKER_GID`; the script fills it
+[§9.1 deployment shape](docs/superpowers/specs/2026-11-22-rustmine-design.md#91-docker)
+from the design spec: distroless, nonroot, `cap_drop: [ALL]`, host networking,
+and the Docker socket's group. It only makes sense where a container can share
+the LAN interface. That variant needs `DOCKER_GID`; the script fills it
 in from `rustmine docker-socket-gid`, which reads the group from inside a
 container because a container runtime on macOS serves the socket from a VM,
 where the host's group number does not apply. A `DOCKER_GID` exported in the
@@ -386,9 +387,8 @@ their data is discarded; extra arguments go to `docker compose down`, e.g.
 Each world also publishes its discovery listener on loopback as UDP 27551 /
 27552, and `config/rustmine.lab.yaml` sets `docker.published_ports: true`, so the
 router reaches the worlds over loopback rather than through their container
-addresses.
-That difference matters on macOS: OrbStack's direct-container-IP path drops the
-fragmented ~1.8 KB signaling offer, while its port forwarding does not.
+addresses — the workaround for the fragmentation problem described under
+[Providers](#providers).
 
 `cargo run --example discovery-probe -- 255.255.255.255:7551` sends one
 discovery request, the way a client does, and prints the worlds that answer.
@@ -456,8 +456,8 @@ BDS has no macOS build, so two things decide whether this gate can pass there:
   addresses inside the VM; some runtimes route them from the host, some proxy
   TCP only. Send a discovery request to a world's address from the host to find
   out. Answering does not settle it, though: a proxy that carries a 64-byte
-  probe can still drop the ~1.8 KB offer of a real join, which arrives as IP
-  fragments. That is what `docker.published_ports` answers, and what the lab hit.
+  probe can still drop the offer of a real join. That is what
+  `docker.published_ports` answers, as described under [Providers](#providers).
 
 Publishing the worlds' ports does not substitute for the Local Network
 permission, and it does not put the router on the network either: the router
@@ -495,8 +495,8 @@ sees it.
   (`forwarding a client signal to its backend`, `relaying a backend signal to
   its client`) and every datagram it could not parse — the `rustmine=debug`
   filter keeps hyper's chatter out. If `signals_forwarded` climbs and the world
-  still never answers, the runtime dropped the client's ~1.8 KB offer in
-  transit: turn on `docker.published_ports`, as the lab does.
+  still never answers, the runtime is dropping the client's offer in transit:
+  turn on `docker.published_ports`, as the lab does.
 - **World visible but the join fails.** Discovery and signaling work; the
   world's ICE candidates are unreachable. Set and publish `SERVER_UDP_PORTS`.
 - **Wrong world answers.** Two worlds must not report the same network ID;
@@ -528,9 +528,8 @@ contents, player names, and XUIDs are never logged.
 ## Contributing
 
 Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
-the toolchain, the lab, the commit convention, and the sign-off that goes with
-a public-domain project. Security problems go to [SECURITY.md](SECURITY.md),
-not to the issue tracker.
+the toolchain, the lab and the commit convention. Security problems go to
+[SECURITY.md](SECURITY.md), not to the issue tracker.
 
 ## License
 
