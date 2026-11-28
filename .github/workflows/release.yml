@@ -82,11 +82,17 @@ jobs:
         run: |
           # GHCR requires a lowercase repository path.
           repo=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
-          echo "tags=ghcr.io/${repo}:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          case "${GITHUB_REF_NAME}" in
-            *-*) ;;  # a prerelease never moves :latest
-            *) echo "ghcr.io/${repo}:latest" >> "$GITHUB_OUTPUT" ;;
-          esac
+          # Multiline output: every append to $GITHUB_OUTPUT must be key=value,
+          # so the tag list goes inside a heredoc rather than as bare lines.
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/${repo}:${GITHUB_REF_NAME}"
+            case "${GITHUB_REF_NAME}" in
+              *-*) ;;  # a prerelease never moves :latest
+              *) echo "ghcr.io/${repo}:latest" ;;
+            esac
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
