@@ -6,7 +6,12 @@ edition = "2024"
 # (`if let ... && ...` in connector.rs and docker.rs) need 1.88.
 rust-version = "1.88"
 description = "NetherNet LAN discovery and signaling multiplexer"
-license = "MIT"
+license = "Unlicense"
+repository = "https://github.com/eripa/rustmine"
+readme = "README.md"
+# A server, not a library: the binary and the container image are the release
+# artifacts, so an accidental `cargo publish` is never what we want.
+publish = false
 
 [lib]
 path = "src/lib.rs"
