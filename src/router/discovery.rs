@@ -86,6 +86,16 @@ async fn serve(
 
                 match parse(datagram) {
                     Ok(ParsedDatagram::Request { .. }) => {
+                        // A request costs one reply per reachable backend, and the
+                        // caller chooses the source address. Charge the fan-out so
+                        // one small request cannot become an unbounded burst aimed
+                        // at a third party: replies per second then stay near the
+                        // token rate instead of multiplying by the backend count.
+                        let backends = connectors.read().await.len() as f64;
+                        if !limiter.allow_cost(src.ip(), backends, now) {
+                            counters.dropped(DropReason::RateLimited);
+                            continue;
+                        }
                         counters.discovery_requests.inc();
                         advertise(&connectors, cfg.unreachable_after, now, src, &counters).await;
                     }
@@ -207,6 +217,14 @@ impl RateLimiter {
     }
 
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        self.allow_cost(ip, 1.0, now)
+    }
+
+    /// Consume `cost` tokens for one datagram; false when the source is short.
+    ///
+    /// Refills first, then charges. A cost below one is treated as one so a
+    /// caller can never make a datagram free by charging a zero fan-out.
+    fn allow_cost(&mut self, ip: IpAddr, cost: f64, now: Instant) -> bool {
         // Bound both memory and per-packet work under source-address spoofing:
         // losing the whole table costs each source at most one extra burst.
         if self.buckets.len() >= MAX_BUCKETS && !self.buckets.contains_key(&ip) {
@@ -224,8 +242,9 @@ impl RateLimiter {
         bucket.tokens = (bucket.tokens + elapsed * rate).min(burst);
         bucket.last = now;
 
-        if bucket.tokens >= 1.0 {
-            bucket.tokens -= 1.0;
+        let cost = cost.max(1.0);
+        if bucket.tokens >= cost {
+            bucket.tokens -= cost;
             true
         } else {
             false
@@ -252,5 +271,19 @@ mod tests {
             "buckets grew to {}",
             limiter.buckets.len()
         );
+    }
+
+    #[test]
+    fn a_discovery_request_is_charged_for_its_fan_out() {
+        let mut limiter = RateLimiter::new(20, 40);
+        let now = Instant::now();
+        let ip = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+
+        // One token for the datagram, five more for five backends.
+        let allowed = (0..20)
+            .filter(|_| limiter.allow(ip, now) && limiter.allow_cost(ip, 5.0, now))
+            .count();
+
+        assert_eq!(allowed, 6, "a burst of 40 pays for six six-token requests");
     }
 }
