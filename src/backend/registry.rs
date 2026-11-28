@@ -3,6 +3,7 @@
 use crate::backend::spec::BackendSpec;
 use crate::status::Counters;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 
 /// What one reconcile changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,17 +50,19 @@ impl Registry {
             })
             .collect();
 
-        // Addresses already held by other providers stay reserved.
+        // Addresses already held by other providers stay reserved. Compare
+        // endpoint identity, not spelling: two entries that name the same
+        // listener must not each get a connector.
         let mut used: BTreeSet<String> = self
             .entries
             .values()
             .filter(|spec| spec.provider != provider)
-            .map(|spec| spec.address.clone())
+            .map(|spec| address_key(&spec.address))
             .collect();
 
         let mut accepted: BTreeMap<String, BackendSpec> = BTreeMap::new();
         for (id, spec) in desired {
-            if !used.insert(spec.address.clone()) {
+            if !used.insert(address_key(&spec.address)) {
                 counters
                     .backend_address_conflicts
                     .with_label_values(&[provider])
@@ -112,4 +115,62 @@ impl Registry {
 
 fn key(provider: &str, id: &str) -> String {
     format!("{provider}/{id}")
+}
+
+/// The endpoint identity used to decide whether two backends are the same.
+///
+/// Hosts are case-insensitive, so `World.local:7551` and `world.local:7551`
+/// name one endpoint, and a literal address is compared in canonical form.
+/// Name resolution is deliberately not attempted: this runs on every
+/// reconcile and must not do I/O.
+fn address_key(address: &str) -> String {
+    if let Ok(parsed) = address.parse::<SocketAddr>() {
+        return parsed.to_string();
+    }
+
+    match address.rsplit_once(':') {
+        Some((host, port)) => format!("{}:{port}", host.to_ascii_lowercase()),
+        None => address.to_ascii_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::Counters;
+
+    fn spec(id: &str, address: &str) -> BackendSpec {
+        BackendSpec {
+            provider: "static".to_string(),
+            id: id.to_string(),
+            name: id.to_string(),
+            address: address.to_string(),
+        }
+    }
+
+    #[test]
+    fn hosts_differing_only_in_case_are_one_endpoint() {
+        let counters = Counters::new();
+        let mut registry = Registry::new();
+
+        let outcome = registry.reconcile(
+            "static",
+            vec![spec("a", "WORLD.local:7551"), spec("b", "world.local:7551")],
+            &counters,
+        );
+
+        assert_eq!(
+            outcome.added.len(),
+            1,
+            "two spellings of one host must not become two backends"
+        );
+        assert_eq!(
+            counters
+                .backend_address_conflicts
+                .with_label_values(&["static"])
+                .get(),
+            1,
+            "the duplicate must be counted, not silently accepted"
+        );
+    }
 }
