@@ -1,7 +1,8 @@
 # NixOS example: nine NetherNet worlds behind one rustmine router.
 #
-# This replaces a manymine setup: the worlds switch from RakNet to NetherNet,
-# stop publishing UDP 19132, and each publishes a UDP range for gameplay.
+# This replaces a manymine setup (https://github.com/dmreiland/manymine): the
+# worlds switch from RakNet to NetherNet, stop publishing UDP 19132, and each
+# publishes a UDP range for gameplay.
 # rustmine itself owns LAN discovery on UDP 7551.
 #
 # Flake wiring (flake.nix):

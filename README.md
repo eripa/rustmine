@@ -3,8 +3,9 @@
 A **NetherNet LAN discovery and signaling multiplexer** for Bedrock Dedicated
 Server (BDS) 1.26.50 and later.
 
-`rustmine` restores the "one list, many worlds" experience that `manymine`
-provided under RakNet. Bedrock clients discover LAN worlds over UDP 7551; a
+`rustmine` restores the "one list, many worlds" experience that
+[`manymine`](https://github.com/dmreiland/manymine) provided under RakNet.
+Bedrock clients discover LAN worlds over UDP 7551; a
 world replies with an opaque advertisement and no address or port, and the
 client then signals to the pong's source address. `rustmine` answers one
 discovery request with one pong per configured world, from a dedicated socket
