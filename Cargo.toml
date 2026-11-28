@@ -34,3 +34,9 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+correctness = "deny"
