@@ -21,8 +21,15 @@ pub struct DockerProvider {
 impl DockerProvider {
     /// Connect to the configured Docker socket.
     pub fn new(cfg: DockerConfig) -> anyhow::Result<Self> {
-        let socket = cfg.socket.to_string_lossy();
-        let docker = Docker::connect_with_unix(&socket, 30, bollard::API_DEFAULT_VERSION)?;
+        // Reject rather than repair: `to_string_lossy` would replace invalid
+        // bytes with U+FFFD and connect to a path the operator never named.
+        let socket = cfg.socket.to_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "docker socket path {} is not valid UTF-8",
+                cfg.socket.display()
+            )
+        })?;
+        let docker = Docker::connect_with_unix(socket, 30, bollard::API_DEFAULT_VERSION)?;
         Ok(Self {
             docker,
             cfg,
@@ -299,4 +306,30 @@ fn endpoint_ip(endpoint: &EndpointSettings) -> Option<String> {
         .as_ref()
         .filter(|ip| !ip.is_empty())
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_socket_path_that_is_not_utf8_is_rejected() {
+        let cfg = DockerConfig {
+            // `\xff` is a valid filename byte on Linux but not valid UTF-8.
+            socket: PathBuf::from(OsString::from_vec(b"/run/docker\xff.sock".to_vec())),
+            ..DockerConfig::default()
+        };
+
+        let err = match DockerProvider::new(cfg) {
+            Ok(_) => panic!("a lossy conversion would silently connect to another path"),
+            Err(err) => err,
+        };
+        assert!(
+            err.to_string().contains("UTF-8"),
+            "the error should name the real problem: {err}"
+        );
+    }
 }
