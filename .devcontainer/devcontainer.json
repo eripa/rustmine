@@ -11,13 +11,29 @@
     // gh is needed for issues/PRs from inside chat sessions.
     "ghcr.io/devcontainers/features/github-cli:1": {},
     // just runs the skill sync recipes in the justfile.
-    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {}
+    "ghcr.io/jsburckhardt/devcontainer-features/just:1": {},
+    // uv runs the rust-review plugin's helper scripts (build_run_plan.py,
+    // generate_sarif.py). The skill hard-aborts in its own preflight if uv is
+    // not on the PATH.
+    "ghcr.io/devcontainers-extra/features/uv:1": {}
   },
+  // The Trail of Bits skill collection is shallow-cloned in onCreateCommand, the
+  // first lifecycle hook, so the plugin directories exist before the window
+  // connects and chat.pluginLocations (below) is read. If the clone were done in
+  // postCreateCommand the paths could be missing on a fresh build and the
+  // plugins would only appear after a reload.
+  "onCreateCommand": "mkdir -p \"$HOME/.agent-plugins\" && ( [ -d \"$HOME/.agent-plugins/trailofbits-skills\" ] || git clone --depth 1 https://github.com/trailofbits/skills.git \"$HOME/.agent-plugins/trailofbits-skills\" )",
   // socat/nc/tcpdump are for probing Bedrock UDP/TCP endpoints. Containers get
   // NET_RAW by default, so tcpdump works without extra capabilities.
   // `just init` pulls the superpowers submodule and regenerates .github/skills;
-  // `just` is installed by the feature above.
-  "postCreateCommand": "sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends socat tcpdump netcat-openbsd dnsutils jq && sudo rm -rf /var/lib/apt/lists/* && rustup component add clippy rustfmt && just init",
+  // `just` is installed by the feature above. ripgrep is what the rust-review
+  // workers search with (their prompts use rg regex syntax, and a missing rg
+  // silently weakens coverage).
+  // The Trail of Bits plugins (devcontainer-setup, open-sourcing, rust-review)
+  // are registered via chat.pluginLocations below, so they are active without an
+  // install prompt. To pick up upstream changes, rebuild, or
+  // `git -C ~/.agent-plugins/trailofbits-skills pull`.
+  "postCreateCommand": "sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends socat tcpdump netcat-openbsd dnsutils jq ripgrep && sudo rm -rf /var/lib/apt/lists/* && rustup component add clippy rustfmt && just init",
   "remoteUser": "vscode",
   "customizations": {
     "vscode": {
@@ -29,6 +45,23 @@
       "settings": {
         "rust-analyzer.check.command": "clippy",
         "editor.formatOnSave": true,
+        // Agent plugins: on, and the Trail of Bits plugins registered from the
+        // onCreate clone. Local registration takes the plugin directory, i.e.
+        // the one holding .claude-plugin/plugin.json; the value is the enabled
+        // flag, so `false` would register but disable.
+        // code-improver and audit-context-building are Claude Code workflow
+        // plugins: their skills load here, but the loop that actually does the
+        // work only runs in Claude Code with dynamic-workflow support.
+        "chat.plugins.enabled": true,
+        "chat.pluginLocations": {
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/audit-context-building": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/code-improver": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/devcontainer-setup": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/open-sourcing": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/review-walkthrough": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/rust-review": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/sharp-edges": true
+        },
         "[rust]": {
           "editor.defaultFormatter": "rust-lang.rust-analyzer"
         },
