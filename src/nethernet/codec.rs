@@ -115,10 +115,11 @@ pub fn parse(datagram: &[u8]) -> Result<ParsedDatagram, CodecError> {
 /// Build a discovery request.
 pub fn encode_request(sender_id: u64) -> Vec<u8> {
     encode_packet(TYPE_REQUEST, sender_id, &[])
+        .expect("a request body is a fixed 18 bytes and always fits")
 }
 
 /// Build a discovery response carrying `advertisement`.
-pub fn encode_response(sender_id: u64, advertisement: &[u8]) -> Vec<u8> {
+pub fn encode_response(sender_id: u64, advertisement: &[u8]) -> Result<Vec<u8>, CodecError> {
     let data = hex::encode(advertisement);
     let mut tail = Vec::with_capacity(4 + data.len());
     tail.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -127,7 +128,11 @@ pub fn encode_response(sender_id: u64, advertisement: &[u8]) -> Vec<u8> {
 }
 
 /// Build a signaling message.
-pub fn encode_message(sender_id: u64, recipient_id: u64, signal: &Signal) -> Vec<u8> {
+pub fn encode_message(
+    sender_id: u64,
+    recipient_id: u64,
+    signal: &Signal,
+) -> Result<Vec<u8>, CodecError> {
     let data = signal.to_wire();
     let mut tail = Vec::with_capacity(12 + data.len());
     tail.extend_from_slice(&recipient_id.to_le_bytes());
@@ -137,9 +142,14 @@ pub fn encode_message(sender_id: u64, recipient_id: u64, signal: &Signal) -> Vec
 }
 
 /// Assemble `lu16 declared_len`, type, sender, reserved zeros, tail; then seal.
-fn encode_packet(kind: u16, sender_id: u64, tail: &[u8]) -> Vec<u8> {
+///
+/// Fails when the body does not fit the 16-bit length field, which is what a
+/// release build used to truncate silently.
+fn encode_packet(kind: u16, sender_id: u64, tail: &[u8]) -> Result<Vec<u8>, CodecError> {
     let body_len = 2 + 8 + 8 + tail.len();
-    debug_assert!(body_len <= usize::from(u16::MAX));
+    if body_len > usize::from(u16::MAX) {
+        return Err(CodecError::TooLarge);
+    }
 
     let mut plaintext = Vec::with_capacity(2 + body_len);
     plaintext.extend_from_slice(&(body_len as u16).to_le_bytes());
@@ -148,7 +158,7 @@ fn encode_packet(kind: u16, sender_id: u64, tail: &[u8]) -> Vec<u8> {
     plaintext.extend_from_slice(&[0u8; 8]);
     plaintext.extend_from_slice(tail);
 
-    crypto::seal(&plaintext)
+    Ok(crypto::seal(&plaintext))
 }
 
 /// Bounds-checked little-endian reader.
@@ -194,5 +204,46 @@ impl<'a> Reader<'a> {
         let bytes = self.take(4)?;
         let len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
         self.take(len)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_advertisement_is_rejected_not_truncated() {
+        // 40 kB of advertisement becomes 80 kB of hex, past the u16 body
+        // length. A release build used to truncate the length field here.
+        assert_eq!(
+            encode_response(1, &vec![0u8; 40_000]),
+            Err(CodecError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn an_oversized_signal_is_rejected_not_truncated() {
+        let signal = Signal {
+            kind: crate::nethernet::message::SignalKind::ConnectRequest,
+            connection_id: 1,
+            payload: "x".repeat(70_000),
+        };
+
+        assert_eq!(encode_message(1, 2, &signal), Err(CodecError::TooLarge));
+    }
+
+    #[test]
+    fn a_normal_payload_still_round_trips() {
+        let datagram = encode_response(7, &[0xaa, 0xbb]).expect("two bytes fit");
+        match parse(&datagram).expect("parses") {
+            ParsedDatagram::Response {
+                sender_id,
+                advertisement,
+            } => {
+                assert_eq!(sender_id, 7);
+                assert_eq!(advertisement, vec![0xaa, 0xbb]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

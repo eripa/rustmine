@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         connection_id: 1,
         payload: offer.clone(),
     };
-    let datagram = encode_message(client_id, world_id, &request);
+    let datagram = encode_message(client_id, world_id, &request).expect("handshake message fits");
     socket.send_to(&datagram, world)?;
     println!(
         "sent CONNECTREQUEST to {world} as network id {client_id}: {}-byte offer, {}-byte datagram",

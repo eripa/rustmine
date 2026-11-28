@@ -109,7 +109,8 @@ async fn connector_ignores_a_discovery_response_from_a_stranger() {
     // The real backend is stopped first so nothing can restore the identity.
     backend.stop().await;
     let stranger = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let forged = encode_response(0xdead_beef, &v7_advertisement());
+    let forged =
+        encode_response(0xdead_beef, &v7_advertisement()).expect("fixture advertisement fits");
     stranger.send_to(&forged, handle.addr).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
 

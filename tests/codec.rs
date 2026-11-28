@@ -109,7 +109,7 @@ fn message_roundtrip_preserves_multiline_payload() {
         connection_id: 7,
         payload: "v=0\r\na=candidate:1 1 udp 1 10.0.0.1 1234 typ host\r\n".to_string(),
     };
-    let datagram = encode_message(9, 10, &signal);
+    let datagram = encode_message(9, 10, &signal).expect("fixture signal fits");
     match parse(&datagram).unwrap() {
         ParsedDatagram::Message {
             sender_id,
