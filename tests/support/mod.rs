@@ -76,7 +76,8 @@ impl FakeBackend {
                                 if !delay.is_zero() {
                                     tokio::time::sleep(delay).await;
                                 }
-                                let response = encode_response(network_id, &advertisement);
+                                let response = encode_response(network_id, &advertisement)
+                                    .expect("fixture advertisement fits");
                                 let _ = listening.send_to(&response, src).await;
                             }
                             Ok(ParsedDatagram::Message {
@@ -89,7 +90,8 @@ impl FakeBackend {
                                     connection_id: signal.connection_id,
                                     payload: "v=0".to_string(),
                                 };
-                                let datagram = encode_message(network_id, sender_id, &reply);
+                                let datagram = encode_message(network_id, sender_id, &reply)
+                                    .expect("fixture reply fits");
                                 let _ = listening.send_to(&datagram, src).await;
                             }
                             _ => {}
@@ -127,7 +129,8 @@ impl FakeBackend {
     /// Send a signaling message from the backend to `dst`.
     pub async fn send_to_client(&self, dst: SocketAddr, recipient_id: u64, payload: &str) {
         let signal = Signal::parse(payload).expect("valid signal payload");
-        let datagram = encode_message(self.network_id, recipient_id, &signal);
+        let datagram =
+            encode_message(self.network_id, recipient_id, &signal).expect("fixture signal fits");
         let _ = self.socket.send_to(&datagram, dst).await;
     }
 
@@ -184,7 +187,8 @@ impl FakeClient {
             connection_id: 42,
             payload: "v=0".to_string(),
         };
-        let datagram = encode_message(self.network_id, recipient_id, &signal);
+        let datagram =
+            encode_message(self.network_id, recipient_id, &signal).expect("fixture signal fits");
         self.socket.send_to(&datagram, dst).await.unwrap();
     }
 
