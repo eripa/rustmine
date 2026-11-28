@@ -11,11 +11,17 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # aes, cipher, hmac and sha2 are all on the RustCrypto stack. Bumping one
+      # alone leaves two major versions of cipher/digest in the graph and the
+      # trait identities stop matching, so their majors move as one PR.
+      rustcrypto-major:
+        patterns: ["aes", "cipher", "hmac", "sha2"]
+        update-types: ["major"]
       cargo-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-    # Major bumps arrive as individual PRs, because each one needs a read of
-    # the changelog rather than a green check.
+    # Other majors arrive individually: each needs a read of the changelog
+    # rather than a green check.
 
   - package-ecosystem: github-actions
     directory: /
