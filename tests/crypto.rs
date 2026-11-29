@@ -1,5 +1,6 @@
 use aes::Aes256;
-use cipher::{BlockEncrypt, KeyInit};
+use cipher::array::Array;
+use cipher::{BlockCipherEncrypt, KeyInit};
 use rustmine::nethernet::crypto::{key, open, seal};
 
 const KEY: &str = "eed4c37861936c6ebb91ab9d195c1b489de46362d3bb8e30d8aab08bf217e6f3";
@@ -15,9 +16,13 @@ fn key_matches_sha256_of_le_deadbeef() {
 fn aes256_ecb_matches_nist_vector() {
     let key =
         hex::decode("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4").unwrap();
-    let mut block = hex::decode("6bc1bee22e409f96e93d7e117393172a").unwrap();
+    let block: [u8; 16] = hex::decode("6bc1bee22e409f96e93d7e117393172a")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut block = Array::from(block);
     let cipher = Aes256::new_from_slice(&key).unwrap();
-    cipher.encrypt_block((&mut block[..]).into());
+    cipher.encrypt_block(&mut block);
     assert_eq!(hex::encode(block), "f3eed1bdb5d2a03c064b5a7e3db181f8");
 }
 

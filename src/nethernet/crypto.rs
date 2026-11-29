@@ -1,7 +1,7 @@
 //! NetherNet LAN datagram crypto: HMAC-SHA256 prefix over AES-256-ECB/PKCS#7.
 
 use aes::Aes256;
-use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
+use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, array::Array};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
@@ -42,17 +42,17 @@ pub fn key() -> [u8; 32] {
 pub fn seal(plaintext: &[u8]) -> Vec<u8> {
     let key = key();
 
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key).expect("HMAC takes any key length");
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
     mac.update(plaintext);
     let tag = mac.finalize().into_bytes();
 
-    let cipher = Aes256::new(GenericArray::from_slice(&key));
+    let cipher = Aes256::new(&Array::from(key));
     let padded = pad(plaintext);
 
     let mut datagram = Vec::with_capacity(tag.len() + padded.len());
     datagram.extend_from_slice(&tag);
     for chunk in padded.chunks(BLOCK) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = Block::<Aes256>::try_from(chunk).expect("chunk is one AES block");
         cipher.encrypt_block(&mut block);
         datagram.extend_from_slice(&block);
     }
@@ -72,17 +72,17 @@ pub fn open(datagram: &[u8]) -> Result<Vec<u8>, CryptoError> {
     }
 
     let key = key();
-    let cipher = Aes256::new(GenericArray::from_slice(&key));
+    let cipher = Aes256::new(&Array::from(key));
 
     let mut plaintext = Vec::with_capacity(ciphertext.len());
     for chunk in ciphertext.chunks(BLOCK) {
-        let mut block = GenericArray::clone_from_slice(chunk);
+        let mut block = Block::<Aes256>::try_from(chunk).expect("chunk is one AES block");
         cipher.decrypt_block(&mut block);
         plaintext.extend_from_slice(&block);
     }
     let plaintext = unpad(plaintext)?;
 
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key).expect("HMAC takes any key length");
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
     mac.update(&plaintext);
     mac.verify_slice(tag).map_err(|_| CryptoError::BadMac)?;
 
