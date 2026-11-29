@@ -308,8 +308,17 @@ impl Actor {
                 let network_id = self.state.read().await.network_id;
                 if network_id == Some(recipient_id) {
                     // A client addressing this backend: remember it, relay.
-                    self.clients
-                        .insert(&self.key, sender_id, src, Instant::now());
+                    if self
+                        .clients
+                        .insert(&self.key, sender_id, src, Instant::now())
+                    {
+                        self.counters.client_id_conflicts.inc();
+                        tracing::debug!(
+                            backend = %self.key,
+                            client_id = sender_id,
+                            "client id reused from a different address"
+                        );
+                    }
                     if self
                         .socket
                         .send_to(datagram, self.backend_addr)
@@ -365,9 +374,17 @@ impl Actor {
                 datagram,
                 client_addr,
             }) => {
-                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram) {
-                    self.clients
-                        .insert(&self.key, sender_id, client_addr, Instant::now());
+                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram)
+                    && self
+                        .clients
+                        .insert(&self.key, sender_id, client_addr, Instant::now())
+                {
+                    self.counters.client_id_conflicts.inc();
+                    tracing::debug!(
+                        backend = %self.key,
+                        client_id = sender_id,
+                        "client id reused from a different address"
+                    );
                 }
                 if self
                     .socket

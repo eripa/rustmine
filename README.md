@@ -124,6 +124,7 @@ authentication, so anything that can reach the listener can read every series.
 | `rustmine_connector_start_errors_total` | counter | `provider` | Connectors that could not be started. |
 | `rustmine_backend_address_conflicts_total` | counter | `provider` | Backends dropped because another backend owns their address. |
 | `rustmine_network_id_conflicts_total` | counter | — | Backends that reported a network ID another backend already claimed. |
+| `rustmine_client_id_conflicts_total` | counter | — | Client ids reused from a different address. |
 | `rustmine_probe_send_errors_total` | counter | `backend`, `provider` | Probe sends that failed. |
 | `rustmine_backend_reachable` | gauge 0/1 | `backend`, `provider` | Whether the backend is currently advertised. |
 | `rustmine_backend_last_seen_timestamp_seconds` | gauge | `backend`, `provider` | Unix time of the backend's last answer. |
