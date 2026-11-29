@@ -59,19 +59,19 @@ advertisement, which is why the router needs one socket per world.
 
 Prebuilt Linux binaries (x86_64 and aarch64) are attached to every
 [release](https://github.com/eripa/rustmine/releases), with a `SHA256SUMS`
-file. The example below pins `v0.2.0`; substitute the current tag.
+file. The example below pins `v0.3.0`; substitute the current tag.
 
 ```bash
-curl -LO https://github.com/eripa/rustmine/releases/download/v0.2.0/rustmine-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
-tar xzf rustmine-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
-cd rustmine-v0.2.0-x86_64-unknown-linux-gnu
+curl -LO https://github.com/eripa/rustmine/releases/download/v0.3.0/rustmine-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf rustmine-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
+cd rustmine-v0.3.0-x86_64-unknown-linux-gnu
 ./rustmine check --config rustmine.yaml
 ```
 
 The same tag publishes the container image to GHCR:
 
 ```bash
-docker run --rm ghcr.io/eripa/rustmine:v0.2.0 check --config /config/rustmine.yaml
+docker run --rm ghcr.io/eripa/rustmine:v0.3.0 check --config /config/rustmine.yaml
 ```
 
 From source (Rust 1.88 or newer):
@@ -238,7 +238,7 @@ docker run --network host \
   --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$PWD/config/rustmine.yaml:/config/rustmine.yaml:ro" \
-  ghcr.io/eripa/rustmine:v0.2.0
+  ghcr.io/eripa/rustmine:v0.3.0
 ```
 
 `just docker` builds the same image locally as `rustmine:dev` if you have
@@ -262,7 +262,7 @@ A complete stack: the router plus two worlds for it to advertise. Save it as
 ```yaml
 services:
   rustmine:
-    image: ghcr.io/eripa/rustmine:v0.2.0
+    image: ghcr.io/eripa/rustmine:v0.3.0
     restart: unless-stopped
     # UDP 7551 broadcasts, and the worlds' bridge addresses, are only reachable
     # from the host's network namespace.
@@ -273,7 +273,7 @@ services:
     # The image runs as nonroot and the socket is mode 660, so the router joins
     # the socket's group; `rustmine docker-socket-gid` prints that group.
     group_add:
-      - "${DOCKER_GID:?set DOCKER_GID, for example: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro ghcr.io/eripa/rustmine:v0.2.0 docker-socket-gid}"
+      - "${DOCKER_GID:?set DOCKER_GID, for example: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro ghcr.io/eripa/rustmine:v0.3.0 docker-socket-gid}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
