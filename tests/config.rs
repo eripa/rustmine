@@ -127,6 +127,15 @@ fn config_rejects_static_entry_without_a_port() {
 }
 
 #[test]
+fn config_rejects_two_static_backends_sharing_a_name() {
+    let err = Config::from_yaml(
+        "static:\n  - name: world\n    address: \"192.0.2.10:7551\"\n  - name: world\n    address: \"192.0.2.11:7551\"\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("more than once"), "{err}");
+}
+
+#[test]
 fn config_defaults_to_lan_only() {
     let cfg = Config::from_yaml("{}").unwrap();
     assert!(cfg.lan_only);

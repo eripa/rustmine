@@ -2,6 +2,7 @@
 
 use anyhow::{Context, bail};
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -256,8 +257,18 @@ impl Config {
             }
         }
 
+        let mut names = HashSet::new();
         for backend in &self.static_backends {
             static_backend_target(backend)?;
+            // A static backend is keyed by `provider/name`, so two entries
+            // sharing a name collapse into one world further downstream and
+            // the second silently disappears.
+            if !names.insert(backend.name.as_str()) {
+                bail!(
+                    "static backend name '{}' appears more than once; each world needs its own name",
+                    backend.name
+                );
+            }
             if static_backend_points_at_router(backend, self.listen) {
                 bail!(
                     "static backend '{}' points at the router itself ({}); \
