@@ -3,7 +3,8 @@
 #![allow(dead_code)]
 
 use rustmine::nethernet::codec::{
-    MAX_DATAGRAM, ParsedDatagram, encode_message, encode_request, encode_response, parse,
+    MAX_DATAGRAM, ParsedDatagram, encode_message, encode_request, encode_response, message_signal,
+    parse,
 };
 use rustmine::nethernet::message::{Signal, SignalKind};
 use std::net::SocketAddr;
@@ -80,19 +81,19 @@ impl FakeBackend {
                                     .expect("fixture advertisement fits");
                                 let _ = listening.send_to(&response, src).await;
                             }
-                            Ok(ParsedDatagram::Message {
-                                sender_id,
-                                signal: Some(signal),
-                                ..
-                            }) if signal.kind == SignalKind::ConnectRequest => {
-                                let reply = Signal {
-                                    kind: SignalKind::ConnectResponse,
-                                    connection_id: signal.connection_id,
-                                    payload: "v=0".to_string(),
-                                };
-                                let datagram = encode_message(network_id, sender_id, &reply)
-                                    .expect("fixture reply fits");
-                                let _ = listening.send_to(&datagram, src).await;
+                            Ok(ParsedDatagram::Message { sender_id, .. }) => {
+                                if let Some(signal) = message_signal(&buf[..len])
+                                    && signal.kind == SignalKind::ConnectRequest
+                                {
+                                    let reply = Signal {
+                                        kind: SignalKind::ConnectResponse,
+                                        connection_id: signal.connection_id,
+                                        payload: "v=0".to_string(),
+                                    };
+                                    let datagram = encode_message(network_id, sender_id, &reply)
+                                        .expect("fixture reply fits");
+                                    let _ = listening.send_to(&datagram, src).await;
+                                }
                             }
                             _ => {}
                         }
@@ -192,13 +193,16 @@ impl FakeClient {
         self.socket.send_to(&datagram, dst).await.unwrap();
     }
 
-    /// Receive one parsable datagram.
-    pub async fn recv_datagram(&self) -> (SocketAddr, ParsedDatagram) {
+    /// Receive one parsable datagram, raw.
+    ///
+    /// Raw bytes rather than only the parsed fields, so a test can check the
+    /// payload the router is meant to relay untouched.
+    pub async fn recv_datagram(&self) -> (SocketAddr, Vec<u8>) {
         let mut buf = vec![0u8; MAX_DATAGRAM];
         loop {
             let (len, src) = self.socket.recv_from(&mut buf).await.unwrap();
-            if let Ok(parsed) = parse(&buf[..len]) {
-                return (src, parsed);
+            if parse(&buf[..len]).is_ok() {
+                return (src, buf[..len].to_vec());
             }
         }
     }

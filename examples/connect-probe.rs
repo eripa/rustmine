@@ -12,7 +12,7 @@
 //! fragmented, so compare a small offer with a large one on the same path.
 
 use rustmine::nethernet::codec::{
-    MAX_DATAGRAM, ParsedDatagram, encode_message, encode_request, parse,
+    MAX_DATAGRAM, ParsedDatagram, encode_message, encode_request, message_signal, parse,
 };
 use rustmine::nethernet::message::{Signal, SignalKind};
 use std::net::{SocketAddr, UdpSocket};
@@ -75,9 +75,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(ParsedDatagram::Message {
                 sender_id,
                 recipient_id,
-                signal,
             }) => {
-                let (kind, payload_len) = match &signal {
+                let (kind, payload_len) = match message_signal(&buffer[..len]) {
                     Some(signal) => (signal.kind.as_str(), signal.payload.len()),
                     None => ("unreadable payload", 0),
                 };
