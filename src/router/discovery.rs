@@ -136,6 +136,16 @@ async fn serve(
     }
 }
 
+/// Hand a command to a connector without ever blocking the discovery loop.
+///
+/// A full or closed channel costs a counted drop, so one stalled backend
+/// cannot delay the reply owed to every other client.
+fn try_send(handle: &ConnectorHandle, command: ConnectorCommand, counters: &Counters) {
+    if handle.tx.try_send(command).is_err() {
+        counters.dropped(DropReason::SendFailed);
+    }
+}
+
 /// Send each reachable backend's cached response from that backend's socket.
 async fn advertise(
     connectors: &Arc<RwLock<HashMap<String, ConnectorHandle>>>,
@@ -153,17 +163,14 @@ async fn advertise(
         let cached = handle.state().read().await.last_response.clone();
         let Some(response) = cached else { continue };
 
-        if handle
-            .tx
-            .send(ConnectorCommand::SendTo {
+        try_send(
+            handle,
+            ConnectorCommand::SendTo {
                 datagram: response,
                 addr: client,
-            })
-            .await
-            .is_err()
-        {
-            counters.dropped(DropReason::SendFailed);
-        }
+            },
+            counters,
+        );
     }
 }
 
@@ -189,17 +196,14 @@ async fn forward(
                 client = %client,
                 "forwarding a client signal to its backend"
             );
-            if handle
-                .tx
-                .send(ConnectorCommand::Forward {
+            try_send(
+                &handle,
+                ConnectorCommand::Forward {
                     datagram: datagram.to_vec(),
                     client_addr: client,
-                })
-                .await
-                .is_err()
-            {
-                counters.dropped(DropReason::SendFailed);
-            }
+                },
+                counters,
+            );
         }
         None => {
             counters.dropped(DropReason::UnknownNetworkId);
@@ -221,5 +225,40 @@ mod tests {
         assert!(!is_lan_source("8.8.8.8".parse().unwrap()));
         assert!(!is_lan_source("203.0.113.5".parse().unwrap()));
         assert_eq!(DropReason::NonLanSource.as_str(), "non_lan_source");
+    }
+
+    #[tokio::test]
+    async fn a_full_connector_channel_costs_a_drop_not_a_stall() {
+        use crate::backend::connector::{BackendState, ConnectorCommand, test_handle};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        use tokio::sync::{RwLock, mpsc};
+
+        let counters = Arc::new(Counters::new());
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.send(ConnectorCommand::Shutdown).await.unwrap();
+        let state = Arc::new(RwLock::new(BackendState {
+            network_id: Some(1),
+            last_response: Some(vec![1, 2, 3]),
+            last_seen: Some(Instant::now()),
+        }));
+        let handle = test_handle("static/a", tx, state);
+        let connectors = Arc::new(RwLock::new(HashMap::from([(handle.key.clone(), handle)])));
+
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            advertise(
+                &connectors,
+                Duration::from_secs(1),
+                Instant::now(),
+                "127.0.0.1:9".parse().unwrap(),
+                &counters,
+            ),
+        )
+        .await
+        .expect("advertise must not await a full channel");
+
+        assert_eq!(counters.dropped_count(DropReason::SendFailed), 1);
+        let _ = rx.recv().await;
     }
 }

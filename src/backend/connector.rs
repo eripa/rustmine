@@ -144,6 +144,21 @@ pub async fn spawn_connector(
     })
 }
 
+/// Build a handle around an arbitrary channel and state, for tests.
+#[cfg(test)]
+pub(crate) fn test_handle(
+    key: &str,
+    tx: mpsc::Sender<ConnectorCommand>,
+    state: Arc<RwLock<BackendState>>,
+) -> ConnectorHandle {
+    ConnectorHandle {
+        key: key.to_string(),
+        addr: "127.0.0.1:1".parse().expect("valid test address"),
+        tx,
+        state,
+    }
+}
+
 /// Parse `host:port`, resolving a hostname if needed.
 ///
 /// The router's sockets and NetherNet LAN discovery are IPv4-only, so an
