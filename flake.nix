@@ -32,7 +32,7 @@
 
           meta = {
             description = "NetherNet LAN discovery and signaling multiplexer";
-            license = pkgs.lib.licenses.mit;
+            license = pkgs.lib.licenses.unlicense;
             mainProgram = "rustmine";
             platforms = pkgs.lib.platforms.linux;
           };

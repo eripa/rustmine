@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-`rustmine` is pre-1.0 and untagged. There are no maintained back-branches;
-`main` is the only branch, and the only one a report can be about.
+`rustmine` is pre-1.0, and releases are tagged `vX.Y.Z` (the latest is on the
+[releases page](https://github.com/eripa/rustmine/releases)). There are no
+maintained back-branches; `main` is the only branch, and fixes land there.
 
 ## Reporting a vulnerability
 
