@@ -32,11 +32,14 @@ pub enum DropReason {
     /// A datagram could not be forwarded to its backend: the socket send or
     /// the connector channel failed.
     SendFailed,
+    /// A client datagram came from a source outside the LAN while `lan_only`
+    /// was set.
+    NonLanSource,
 }
 
 impl DropReason {
     /// Every reason, for registration and totals.
-    pub const ALL: [DropReason; 7] = [
+    pub const ALL: [DropReason; 8] = [
         DropReason::RateLimited,
         DropReason::UnknownNetworkId,
         DropReason::UnknownClient,
@@ -44,6 +47,7 @@ impl DropReason {
         DropReason::UnexpectedResponse,
         DropReason::Unparseable,
         DropReason::SendFailed,
+        DropReason::NonLanSource,
     ];
 
     /// The stable `reason` label value.
@@ -56,6 +60,7 @@ impl DropReason {
             DropReason::UnexpectedResponse => "unexpected_response",
             DropReason::Unparseable => "unparseable",
             DropReason::SendFailed => "send_failed",
+            DropReason::NonLanSource => "non_lan_source",
         }
     }
 }
@@ -79,6 +84,8 @@ pub struct Counters {
     pub backend_address_conflicts: IntCounterVec,
     /// Discovery responses that reported a network ID another backend already claimed.
     pub network_id_conflicts: IntCounter,
+    /// Client ids reused from a different address (possible spoofing).
+    pub client_id_conflicts: IntCounter,
     /// Probe sends that failed, by backend and provider.
     pub probe_send_errors: IntCounterVec,
 }
@@ -139,6 +146,11 @@ impl Counters {
                 "Discovery responses that reported a network ID another backend already claimed.",
             )
             .expect("valid rustmine_network_id_conflicts_total descriptor"),
+            client_id_conflicts: IntCounter::new(
+                "rustmine_client_id_conflicts_total",
+                "Client ids reused from a different address.",
+            )
+            .expect("valid rustmine_client_id_conflicts_total descriptor"),
             probe_send_errors: IntCounterVec::new(
                 Opts::new(
                     "rustmine_probe_send_errors_total",

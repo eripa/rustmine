@@ -77,6 +77,9 @@ impl Metrics {
             .register(Box::new(counters.network_id_conflicts.clone()))
             .expect("register counter");
         registry
+            .register(Box::new(counters.client_id_conflicts.clone()))
+            .expect("register counter");
+        registry
             .register(Box::new(counters.probe_send_errors.clone()))
             .expect("register counter");
 

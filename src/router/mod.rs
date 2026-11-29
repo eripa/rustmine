@@ -2,3 +2,4 @@
 
 pub mod client_table;
 pub mod discovery;
+pub(crate) mod rate_limit;

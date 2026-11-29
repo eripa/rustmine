@@ -3,6 +3,7 @@
 use crate::backend::spec::BackendSpec;
 use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
 use crate::router::client_table::ClientTable;
+use crate::router::rate_limit::RateLimiter;
 use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -18,6 +19,11 @@ use tokio::time::{MissedTickBehavior, interval};
 /// Must be nonzero: BDS ignores LAN discovery requests whose sender ID is 0,
 /// which was confirmed against a live 1.26.66 world.
 const PROBE_SENDER_ID: u64 = 1;
+
+/// Sustained client datagrams per second per source IP on a connector socket.
+const SIGNAL_RATE_PER_SEC: u32 = 20;
+/// Burst allowance for client datagrams.
+const SIGNAL_BURST: u32 = 40;
 
 /// Map of network ID → connector key.
 pub type NetworkIndex = Arc<RwLock<HashMap<u64, String>>>;
@@ -138,15 +144,37 @@ pub async fn spawn_connector(
     })
 }
 
+/// Build a handle around an arbitrary channel and state, for tests.
+#[cfg(test)]
+pub(crate) fn test_handle(
+    key: &str,
+    tx: mpsc::Sender<ConnectorCommand>,
+    state: Arc<RwLock<BackendState>>,
+) -> ConnectorHandle {
+    ConnectorHandle {
+        key: key.to_string(),
+        addr: "127.0.0.1:1".parse().expect("valid test address"),
+        tx,
+        state,
+    }
+}
+
 /// Parse `host:port`, resolving a hostname if needed.
+///
+/// The router's sockets and NetherNet LAN discovery are IPv4-only, so an
+/// IPv6 literal is rejected and a hostname must resolve to an IPv4 address.
 async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
-    if let Ok(addr) = address.parse() {
+    if let Ok(addr) = address.parse::<SocketAddr>() {
+        if !addr.ip().is_ipv4() {
+            anyhow::bail!("backend address {address} is not IPv4; the router is IPv4-only");
+        }
         return Ok(addr);
     }
-    tokio::net::lookup_host(address)
-        .await?
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("backend address {address} did not resolve"))
+
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host(address).await?.collect();
+    addrs.into_iter().find(SocketAddr::is_ipv4).ok_or_else(|| {
+        anyhow::anyhow!("backend address {address} has no IPv4 address; the router is IPv4-only")
+    })
 }
 
 struct Actor {
@@ -197,11 +225,18 @@ impl Actor {
         let mut buf = vec![0u8; MAX_DATAGRAM];
         let mut ticker = interval(self.probe_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut limiter = RateLimiter::new(SIGNAL_RATE_PER_SEC, SIGNAL_BURST);
 
         loop {
             tokio::select! {
                 received = self.socket.recv_from(&mut buf) => {
                     let Ok((len, src)) = received else { break };
+                    // The backend's own datagrams are answers, not client
+                    // traffic; never rate-limit them.
+                    if src != self.backend_addr && !limiter.allow(src.ip(), Instant::now()) {
+                        self.counters.dropped(DropReason::RateLimited);
+                        continue;
+                    }
                     self.handle_datagram(&buf[..len], src).await;
                 }
                 _ = ticker.tick() => {
@@ -273,8 +308,17 @@ impl Actor {
                 let network_id = self.state.read().await.network_id;
                 if network_id == Some(recipient_id) {
                     // A client addressing this backend: remember it, relay.
-                    self.clients
-                        .insert(&self.key, sender_id, src, Instant::now());
+                    if self
+                        .clients
+                        .insert(&self.key, sender_id, src, Instant::now())
+                    {
+                        self.counters.client_id_conflicts.inc();
+                        tracing::debug!(
+                            backend = %self.key,
+                            client_id = sender_id,
+                            "client id reused from a different address"
+                        );
+                    }
                     if self
                         .socket
                         .send_to(datagram, self.backend_addr)
@@ -330,9 +374,17 @@ impl Actor {
                 datagram,
                 client_addr,
             }) => {
-                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram) {
-                    self.clients
-                        .insert(&self.key, sender_id, client_addr, Instant::now());
+                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram)
+                    && self
+                        .clients
+                        .insert(&self.key, sender_id, client_addr, Instant::now())
+                {
+                    self.counters.client_id_conflicts.inc();
+                    tracing::debug!(
+                        backend = %self.key,
+                        client_id = sender_id,
+                        "client id reused from a different address"
+                    );
                 }
                 if self
                     .socket
@@ -367,6 +419,13 @@ mod tests {
         // async resolver rather than std::net::ToSocketAddrs.
         let addr = resolve("localhost:7551").await.expect("localhost resolves");
         assert_eq!(addr.port(), 7551);
+    }
+
+    #[tokio::test]
+    async fn resolve_is_ipv4_only() {
+        assert!(resolve("[::1]:7551").await.is_err());
+        let addr = resolve("localhost:7551").await.expect("localhost resolves");
+        assert!(addr.is_ipv4(), "expected an IPv4 address, got {addr}");
     }
 
     #[test]

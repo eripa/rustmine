@@ -124,6 +124,7 @@ authentication, so anything that can reach the listener can read every series.
 | `rustmine_connector_start_errors_total` | counter | `provider` | Connectors that could not be started. |
 | `rustmine_backend_address_conflicts_total` | counter | `provider` | Backends dropped because another backend owns their address. |
 | `rustmine_network_id_conflicts_total` | counter | — | Backends that reported a network ID another backend already claimed. |
+| `rustmine_client_id_conflicts_total` | counter | — | Client ids reused from a different address. |
 | `rustmine_probe_send_errors_total` | counter | `backend`, `provider` | Probe sends that failed. |
 | `rustmine_backend_reachable` | gauge 0/1 | `backend`, `provider` | Whether the backend is currently advertised. |
 | `rustmine_backend_last_seen_timestamp_seconds` | gauge | `backend`, `provider` | Unix time of the backend's last answer. |
@@ -134,14 +135,16 @@ authentication, so anything that can reach the listener can read every series.
 | `process_*` | gauge / counter | — | From `ProcessCollector`; Linux builds only. |
 
 `reason` is one of `rate_limited`, `unknown_network_id`, `unknown_client`,
-`unexpected_source`, `unexpected_response`, `unparseable` or `send_failed`;
+`unexpected_source`, `unexpected_response`, `unparseable`, `send_failed` or
+`non_lan_source`;
 `/status` reports `signals_dropped` as the sum over reasons. `send_failed`
 counts both a datagram the router could not send over its socket and one a
 connector channel refused to accept (backpressure or a stopped connector). A
 backend removed from its provider loses its series instead of sticking at its
 last value, and a backend whose connector never started has no
 `rustmine_backend_reachable` series at all — only
-`rustmine_connector_start_errors_total` records it.
+`rustmine_connector_start_errors_total` records it. Setting `lan_only: false`
+accepts discovery requests from any source and logs a warning at startup.
 
 Example alerts:
 
@@ -185,19 +188,22 @@ YAML with unknown keys rejected, so typos fail at startup.
 |---|---|---|
 | `listen` | `0.0.0.0:7551` | Client-facing NetherNet LAN listener (IPv4 only). |
 | `status_listen` | `127.0.0.1:9101` | Status/health HTTP listener. |
-| `probe_interval` | `1s` | How often each backend is probed. |
-| `unreachable_after` | `3s` | Silence after which a world is unadvertised. |
-| `client_ttl` | `5m` | Client routing entry lifetime. |
+| `probe_interval` | `1s` | How often each backend is probed. Accepted range `10ms`–`300s`. |
+| `unreachable_after` | `3s` | Silence after which a world is unadvertised. At least `probe_interval`, at most `10m`. |
+| `client_ttl` | `5m` | Client routing entry lifetime. Accepted range `1s`–`1h`. |
+| `lan_only` | `true` | Reject discovery from sources outside RFC 1918, loopback and link-local. |
 | `log_format` | `json` | `json` or `pretty`. `RUSTMINE_LOG` sets the filter. |
-| `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). |
+| `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). Must be an address assigned to this host; `run` fails otherwise. |
 | `docker.*` | see below | Docker label provider. |
 | `static[]` | empty | `{ name, address }` backends. |
 | `kubernetes.enabled` | `false` | Rejected with a clear error in v1. |
 
 `docker` settings: `enabled` (false), `socket` (`/var/run/docker.sock`),
-`labels` (`rustmine.enable=true`, `manymine.enable=true`), `interval` (`2s`),
+`labels` (`rustmine.enable=true`, `manymine.enable=true`), `interval` (`2s`,
+accepted range `100ms`–`300s`),
 `network` (preferred network, unset), `port` (7551), `published_ports` (false),
 `name_label` (`rustmine.name`), `port_label` (`rustmine.port`).
+Each `labels` entry must be `key=value`; bare keys are rejected at startup.
 
 ## Providers
 

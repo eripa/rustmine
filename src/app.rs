@@ -67,6 +67,7 @@ struct Shared {
 impl App {
     /// Bind the listeners and prepare providers.
     pub fn build(config: Config) -> anyhow::Result<App> {
+        config.check_local_advertise_address()?;
         let metrics = Arc::new(Metrics::new());
         let counters = metrics.counters();
         let clients = Arc::new(ClientTable::new(config.client_ttl, CLIENT_TABLE_CAPACITY));
@@ -86,6 +87,7 @@ impl App {
                 rate_limit_per_sec: DISCOVERY_RATE_PER_SEC,
                 rate_limit_burst: DISCOVERY_BURST,
                 unreachable_after: config.unreachable_after,
+                lan_only: config.lan_only,
             },
             Arc::clone(&connectors),
             Arc::clone(&index),

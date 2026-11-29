@@ -166,6 +166,22 @@ fn mapping_accepts_manymine_alias_and_port_label() {
 }
 
 #[test]
+fn mapping_skips_a_container_with_an_invalid_port_label() {
+    let cfg = DockerConfig::default();
+    for label in ["junk", "0"] {
+        let info = inspect(&format!(
+            r#"{{"Id":"abc","Name":"/world-a","State":{{"Status":"running"}},
+          "Config":{{"Labels":{{"rustmine.enable":"true","rustmine.port":"{label}"}}}},
+          "NetworkSettings":{{"Networks":{{"bridge":{{"IPAddress":"172.17.0.2"}}}}}}}}"#
+        ));
+        assert!(
+            spec_from_inspect(&info, &cfg).is_none(),
+            "label {label} must skip the container"
+        );
+    }
+}
+
+#[test]
 fn mapping_skips_host_network_and_unlabelled_containers() {
     let cfg = DockerConfig::default();
     let host = inspect(

@@ -6,6 +6,21 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Floor for `probe_interval`, guarding against spinning probe tickers.
+const MIN_PROBE_INTERVAL: Duration = Duration::from_millis(10);
+/// Ceiling for `probe_interval`.
+const MAX_PROBE_INTERVAL: Duration = Duration::from_secs(300);
+/// Floor for `docker.interval`, guarding against spinning reconcile tickers.
+const MIN_DOCKER_INTERVAL: Duration = Duration::from_millis(100);
+/// Ceiling for `docker.interval`.
+const MAX_DOCKER_INTERVAL: Duration = Duration::from_secs(300);
+/// Floor for `client_ttl`.
+const MIN_CLIENT_TTL: Duration = Duration::from_secs(1);
+/// Ceiling for `client_ttl`, bounding stale routing entries.
+const MAX_CLIENT_TTL: Duration = Duration::from_secs(3600);
+/// Ceiling for `unreachable_after`, bounding how long a dead backend is advertised.
+const MAX_UNREACHABLE_AFTER: Duration = Duration::from_secs(600);
+
 /// Log output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,6 +51,10 @@ pub struct Config {
     /// Client routing entry lifetime.
     #[serde(default = "default_client_ttl", with = "humantime_serde")]
     pub client_ttl: Duration,
+    /// Drop client datagrams from sources outside RFC 1918, loopback and
+    /// link-local addresses.
+    #[serde(default = "default_lan_only")]
+    pub lan_only: bool,
     /// Log output format.
     #[serde(default)]
     pub log_format: LogFormat,
@@ -123,6 +142,7 @@ impl Default for Config {
             probe_interval: default_probe_interval(),
             unreachable_after: default_unreachable_after(),
             client_ttl: default_client_ttl(),
+            lan_only: default_lan_only(),
             log_format: LogFormat::default(),
             docker: DockerConfig::default(),
             static_backends: Vec::new(),
@@ -172,14 +192,34 @@ impl Config {
             );
         }
 
-        if self.probe_interval.is_zero() {
-            bail!("probe_interval must be greater than zero");
+        if let Some(address) = self.advertise_address
+            && !address.is_ipv4()
+        {
+            bail!(
+                "advertise_address must be IPv4, got {address} (NetherNet LAN discovery is IPv4 only)"
+            );
         }
-        if self.docker.interval.is_zero() {
-            bail!("docker.interval must be greater than zero");
+
+        if !(MIN_PROBE_INTERVAL..=MAX_PROBE_INTERVAL).contains(&self.probe_interval) {
+            bail!(
+                "probe_interval must be between {MIN_PROBE_INTERVAL:?} and {MAX_PROBE_INTERVAL:?}, got {:?}",
+                self.probe_interval
+            );
         }
-        if self.client_ttl.is_zero() {
-            bail!("client_ttl must be greater than zero");
+        if !(MIN_DOCKER_INTERVAL..=MAX_DOCKER_INTERVAL).contains(&self.docker.interval) {
+            bail!(
+                "docker.interval must be between {MIN_DOCKER_INTERVAL:?} and {MAX_DOCKER_INTERVAL:?}, got {:?}",
+                self.docker.interval
+            );
+        }
+        if self.docker.port == 0 {
+            bail!("docker.port must be greater than zero");
+        }
+        if !(MIN_CLIENT_TTL..=MAX_CLIENT_TTL).contains(&self.client_ttl) {
+            bail!(
+                "client_ttl must be between {MIN_CLIENT_TTL:?} and {MAX_CLIENT_TTL:?}, got {:?}",
+                self.client_ttl
+            );
         }
         if self.unreachable_after < self.probe_interval {
             bail!(
@@ -188,9 +228,24 @@ impl Config {
                 self.probe_interval
             );
         }
+        if self.unreachable_after > MAX_UNREACHABLE_AFTER {
+            bail!(
+                "unreachable_after must be at most {MAX_UNREACHABLE_AFTER:?}, got {:?}",
+                self.unreachable_after
+            );
+        }
 
         if self.kubernetes.enabled {
             bail!("the Kubernetes provider is not implemented in this milestone");
+        }
+
+        for label in &self.docker.labels {
+            let Some((key, _)) = label.split_once('=') else {
+                bail!("docker.labels entry '{label}' must be key=value");
+            };
+            if key.is_empty() {
+                bail!("docker.labels entry '{label}' has an empty key; expected key=value");
+            }
         }
 
         for backend in &self.static_backends {
@@ -203,9 +258,45 @@ impl Config {
                     backend.address
                 );
             }
+            if static_backend_is_ipv6(backend) {
+                bail!(
+                    "static backend '{}' address '{}' is IPv6; the router is IPv4-only",
+                    backend.name,
+                    backend.address
+                );
+            }
         }
 
         Ok(())
+    }
+
+    /// Fail when `advertise_address` is not assigned to this host.
+    ///
+    /// `validate` is side-effect free and checks only the family. This probe
+    /// runs at startup, before connectors bind per-backend sockets.
+    pub fn check_local_advertise_address(&self) -> anyhow::Result<()> {
+        let Some(address) = self.advertise_address else {
+            return Ok(());
+        };
+        std::net::UdpSocket::bind(SocketAddr::new(address, 0))
+            .with_context(|| format!("advertise_address {address} is not assigned to this host"))?;
+        Ok(())
+    }
+
+    /// Operator warnings that do not make the configuration invalid.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if !self.status_listen.ip().is_loopback() {
+            warnings.push(format!(
+                "status_listen {} is not loopback; /status and /metrics have no authentication",
+                self.status_listen
+            ));
+        }
+        if !self.lan_only {
+            warnings
+                .push("lan_only is false; discovery accepts requests from any source".to_string());
+        }
+        warnings
     }
 }
 
@@ -241,6 +332,19 @@ fn static_backend_points_at_router(backend: &StaticBackend, listen: SocketAddr) 
     };
 
     port == listen.port() && (local_host(&host) || router_host(&host, listen))
+}
+
+/// True when a static entry names an IPv6 literal.
+///
+/// The router's sockets are IPv4-only, so such an entry can never be reached.
+/// Checked after [`static_backend_points_at_router`], so a bracketed loopback
+/// literal still reports that it points at the router.
+fn static_backend_is_ipv6(backend: &StaticBackend) -> bool {
+    let Ok((host, _)) = static_backend_target(backend) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
 /// Loopback, unspecified, and `localhost` all name the router's own host.
@@ -280,6 +384,10 @@ fn default_unreachable_after() -> Duration {
 
 fn default_client_ttl() -> Duration {
     Duration::from_secs(300)
+}
+
+fn default_lan_only() -> bool {
+    true
 }
 
 fn default_docker_socket() -> PathBuf {
