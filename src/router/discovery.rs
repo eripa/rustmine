@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::{RwLock, watch};
-use tokio::task::JoinHandle;
 
 /// Wait before reading again after a failed receive. Doubles per consecutive
 /// failure up to the ceiling, so a socket that is gone for good cannot spin
@@ -75,8 +74,6 @@ pub struct DiscoveryHandle {
     pub addr: SocketAddr,
     /// Signals the listener to stop.
     pub shutdown: watch::Sender<bool>,
-    /// The listener task.
-    pub join: JoinHandle<()>,
 }
 
 /// Bind `cfg.listen` and serve discovery and signaling.
@@ -92,13 +89,9 @@ pub fn spawn_discovery_listener(
     let socket = UdpSocket::from_std(std_socket)?;
 
     let (shutdown, shutdown_rx) = watch::channel(false);
-    let join = tokio::spawn(serve(socket, cfg, connectors, index, counters, shutdown_rx));
+    tokio::spawn(serve(socket, cfg, connectors, index, counters, shutdown_rx));
 
-    Ok(DiscoveryHandle {
-        addr,
-        shutdown,
-        join,
-    })
+    Ok(DiscoveryHandle { addr, shutdown })
 }
 
 async fn serve(
