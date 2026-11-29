@@ -8,18 +8,31 @@
 
 use rustmine::router::client_table::ClientTable;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-struct CountingAlloc;
+// Allocations made by this thread.
+//
+// A process-wide counter also sees the test harness printing other tests'
+// results, which lands inside the measured window often enough to fail on CI,
+// and that is not something a test here can control.
+thread_local! {
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+fn allocations() -> usize {
+    ALLOCATIONS.with(Cell::get)
+}
+
+struct CountingAlloc;
 
 // Test-binary only: wraps the system allocator to count calls.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        // The cell is a plain integer initialised at compile time, so counting
+        // here needs no lazy setup and cannot recurse back into the allocator.
+        let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
         unsafe { System.alloc(layout) }
     }
 
@@ -48,14 +61,14 @@ fn inserting_at_capacity_does_not_allocate_per_tracked_client() {
     }
 
     // Every prior slot is full; this insert must evict one entry first.
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let before = allocations();
     table.insert(
         world,
         CAPACITY as u64,
         addr(999),
         start + Duration::from_millis(1),
     );
-    let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    let allocated = allocations() - before;
 
     assert_eq!(table.len(), CAPACITY, "the table stays at its bound");
     assert!(
@@ -86,21 +99,31 @@ fn eviction_keeps_the_most_recently_seen_entries() {
 
 #[test]
 fn refreshing_and_looking_up_a_client_does_not_allocate() {
+    const ROUNDS: usize = 200;
+
     let table = ClientTable::new(Duration::from_secs(300), 16);
     let world = table.intern("static/world");
     let now = Instant::now();
-    table.insert(world, 7, addr(1000), now);
 
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
-    table.insert(world, 7, addr(1000), now);
-    assert!(table.get(world, 7, now).is_some());
-    let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    // Warm the insertion-order queue past its doublings and compactions. Those
+    // reallocations are amortised, not per datagram, so they belong outside the
+    // measured window.
+    for _ in 0..ROUNDS {
+        table.insert(world, 7, addr(1000), now);
+    }
 
-    // One stray allocation is allowed because the counter is shared with the
-    // tests running in parallel; before the key was interned this pair built
-    // two `String`s.
+    let before = allocations();
+    for _ in 0..ROUNDS {
+        table.insert(world, 7, addr(1000), now);
+        assert!(table.get(world, 7, now).is_some());
+    }
+    let allocated = allocations() - before;
+
+    // The regression this guards put two `String`s in the window per round -
+    // 400 over these rounds. Amortised queue growth is a handful, so anything
+    // near one allocation round would be a different bug entirely.
     assert!(
-        allocated <= 1,
-        "a refresh and a lookup allocated {allocated} times"
+        allocated < ROUNDS / 10,
+        "{ROUNDS} refreshes and lookups allocated {allocated} times"
     );
 }
