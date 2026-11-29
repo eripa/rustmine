@@ -1,7 +1,7 @@
 use aes::Aes256;
 use cipher::array::Array;
 use cipher::{BlockCipherEncrypt, KeyInit};
-use rustmine::nethernet::crypto::{key, open, seal};
+use rustmine::nethernet::crypto::{InvalidDatagram, MAX_OPEN_DATAGRAM, key, open, seal};
 
 const KEY: &str = "eed4c37861936c6ebb91ab9d195c1b489de46362d3bb8e30d8aab08bf217e6f3";
 const REQUEST_PLAINTEXT: &str = "1200000001000000000000000000000000000000";
@@ -45,4 +45,20 @@ fn open_rejects_tampered_mac_and_short_input() {
     datagram[0] ^= 1;
     assert!(open(&datagram).is_err());
     assert!(open(&[0u8; 31]).is_err());
+}
+
+#[test]
+fn every_open_failure_is_one_opaque_error() {
+    let mut tampered = hex::decode(REQUEST_DATAGRAM).unwrap();
+    tampered[0] ^= 1;
+    assert_eq!(open(&tampered), Err(InvalidDatagram));
+    assert_eq!(open(&[0u8; 31]), Err(InvalidDatagram));
+}
+
+#[test]
+fn an_oversized_datagram_is_rejected() {
+    assert_eq!(
+        open(&vec![0u8; MAX_OPEN_DATAGRAM + 1]),
+        Err(InvalidDatagram)
+    );
 }

@@ -13,24 +13,30 @@ const MIN_DATAGRAM: usize = MAC_LEN + BLOCK;
 /// The constant the LAN key is derived from.
 const KEY_CONSTANT: u64 = 0xdead_beef;
 
-/// Errors produced while opening a datagram.
+/// A datagram that could not be opened.
+///
+/// Deliberately opaque: padding and MAC failures are indistinguishable to
+/// callers, so embedding this module cannot expose a padding oracle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum CryptoError {
-    /// Shorter than the MAC plus one block.
-    #[error("datagram is too short")]
+#[error("datagram could not be opened")]
+pub struct InvalidDatagram;
+
+/// Largest datagram `open` accepts, matching the maximum UDP payload.
+pub const MAX_OPEN_DATAGRAM: usize = 65_507;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenError {
+    TooLarge,
     TooShort,
-    /// The HMAC did not verify.
-    #[error("HMAC verification failed")]
     BadMac,
-    /// PKCS#7 padding was malformed.
-    #[error("invalid PKCS#7 padding")]
     BadPadding,
-    /// The ciphertext length is not a multiple of the AES block size.
-    #[error("ciphertext is not a multiple of the block size")]
     BadBlockLength,
 }
 
 /// The LAN AES/HMAC key: `SHA-256(LE64(0xdeadbeef))`.
+///
+/// The LAN key is a protocol constant, not a secret; integrity is against
+/// corruption, not attackers.
 pub fn key() -> [u8; 32] {
     let digest = Sha256::digest(KEY_CONSTANT.to_le_bytes());
     let mut key = [0u8; 32];
@@ -61,14 +67,27 @@ pub fn seal(plaintext: &[u8]) -> Vec<u8> {
 }
 
 /// Open a datagram: decrypt, strip padding, then verify the HMAC over plaintext.
-pub fn open(datagram: &[u8]) -> Result<Vec<u8>, CryptoError> {
+///
+/// Every failure is the same [`InvalidDatagram`]; the cause is not exposed.
+pub fn open(datagram: &[u8]) -> Result<Vec<u8>, InvalidDatagram> {
+    // Checked before `open_inner` so an oversized input allocates nothing.
+    if datagram.len() > MAX_OPEN_DATAGRAM {
+        return Err(InvalidDatagram);
+    }
+    open_inner(datagram).map_err(|_| InvalidDatagram)
+}
+
+fn open_inner(datagram: &[u8]) -> Result<Vec<u8>, OpenError> {
+    if datagram.len() > MAX_OPEN_DATAGRAM {
+        return Err(OpenError::TooLarge);
+    }
     if datagram.len() < MIN_DATAGRAM {
-        return Err(CryptoError::TooShort);
+        return Err(OpenError::TooShort);
     }
 
     let (tag, ciphertext) = datagram.split_at(MAC_LEN);
     if !ciphertext.len().is_multiple_of(BLOCK) {
-        return Err(CryptoError::BadBlockLength);
+        return Err(OpenError::BadBlockLength);
     }
 
     let key = key();
@@ -84,7 +103,7 @@ pub fn open(datagram: &[u8]) -> Result<Vec<u8>, CryptoError> {
 
     let mut mac = Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes any key length");
     mac.update(&plaintext);
-    mac.verify_slice(tag).map_err(|_| CryptoError::BadMac)?;
+    mac.verify_slice(tag).map_err(|_| OpenError::BadMac)?;
 
     Ok(plaintext)
 }
@@ -99,17 +118,40 @@ fn pad(data: &[u8]) -> Vec<u8> {
 }
 
 /// Strip PKCS#7 padding, validating every pad byte.
-fn unpad(mut data: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+fn unpad(mut data: Vec<u8>) -> Result<Vec<u8>, OpenError> {
     let Some(&last) = data.last() else {
-        return Err(CryptoError::BadPadding);
+        return Err(OpenError::BadPadding);
     };
     let pad = last as usize;
     if pad == 0 || pad > BLOCK || pad > data.len() {
-        return Err(CryptoError::BadPadding);
+        return Err(OpenError::BadPadding);
     }
     if !data[data.len() - pad..].iter().all(|&byte| byte == last) {
-        return Err(CryptoError::BadPadding);
+        return Err(OpenError::BadPadding);
     }
     data.truncate(data.len() - pad);
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpad_rejects_zero_length_and_oversized_padding() {
+        assert!(matches!(unpad(vec![0]), Err(OpenError::BadPadding)));
+        assert!(matches!(
+            unpad(vec![0x05, 0x05]),
+            Err(OpenError::BadPadding)
+        ));
+        assert!(matches!(
+            unpad(vec![1, 2, 3, 4]),
+            Err(OpenError::BadPadding)
+        ));
+    }
+
+    #[test]
+    fn unpad_strips_valid_padding() {
+        assert_eq!(unpad(vec![1, 2, 3, 0x01]).unwrap(), vec![1, 2, 3]);
+    }
 }
