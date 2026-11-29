@@ -1,4 +1,9 @@
-# rustmine
+<h1 align="center">rustmine: Minecraft Bedrock multiplexer</h1>
+
+<p align="center">
+  <a href="https://github.com/eripa/rustmine/actions/workflows/ci.yml"><img src="https://github.com/eripa/rustmine/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/eripa/rustmine/actions/workflows/release.yml"><img src="https://github.com/eripa/rustmine/actions/workflows/release.yml/badge.svg" alt="release"></a>
+</p>
 
 Puts every world on your Bedrock server into one LAN Games list, without
 proxying gameplay. Under the hood it is a NetherNet LAN discovery and signaling
