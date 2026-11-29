@@ -29,10 +29,17 @@
   // `just` is installed by the feature above. ripgrep is what the rust-review
   // workers search with (their prompts use rg regex syntax, and a missing rg
   // silently weakens coverage).
-  // The Trail of Bits plugins (devcontainer-setup, open-sourcing, rust-review)
-  // are registered via chat.pluginLocations below, so they are active without an
-  // install prompt. To pick up upstream changes, rebuild, or
-  // `git -C ~/.agent-plugins/trailofbits-skills pull`.
+  // The Trail of Bits plugins are registered via chat.pluginLocations below, so
+  // they are active without an install prompt. To pick up upstream changes,
+  // rebuild, or `git -C ~/.agent-plugins/trailofbits-skills pull`.
+  //
+  // One plugin has a runtime prerequisite the image does not satisfy:
+  // trailmark's skills shell out to the `trailmark` CLI (`uv tool install
+  // trailmark`) and hard-abort without it. It is not installed here because the
+  // taint-trace skill pins the package to >=0.8,<0.9, so the version belongs to
+  // whoever pins it. The other new plugins (agentic-actions-auditor,
+  // supply-chain-risk-auditor, testing-handbook-skills) are guidance plus
+  // stdlib-only Python scripts and need nothing extra.
   "postCreateCommand": "sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends socat tcpdump netcat-openbsd dnsutils jq ripgrep && sudo rm -rf /var/lib/apt/lists/* && rustup component add clippy rustfmt && just init",
   "remoteUser": "vscode",
   "customizations": {
@@ -54,13 +61,17 @@
         // work only runs in Claude Code with dynamic-workflow support.
         "chat.plugins.enabled": true,
         "chat.pluginLocations": {
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/agentic-actions-auditor": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/audit-context-building": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/code-improver": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/devcontainer-setup": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/open-sourcing": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/review-walkthrough": true,
           "/home/vscode/.agent-plugins/trailofbits-skills/plugins/rust-review": true,
-          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/sharp-edges": true
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/sharp-edges": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/supply-chain-risk-auditor": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/testing-handbook-skills": true,
+          "/home/vscode/.agent-plugins/trailofbits-skills/plugins/trailmark": true
         },
         "[rust]": {
           "editor.defaultFormatter": "rust-lang.rust-analyzer"
