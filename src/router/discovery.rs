@@ -26,13 +26,40 @@ pub struct DiscoveryConfig {
     /// Drop client datagrams from sources outside RFC 1918, loopback and
     /// link-local.
     pub lan_only: bool,
+    /// Admit the RFC 6598 shared address space (`100.64.0.0/10`) as well.
+    /// Only consulted while `lan_only` is set.
+    pub allow_cgnat: bool,
 }
 
 /// Whether `ip` is a LAN-local source: RFC 1918, loopback, or link-local.
+///
+/// RFC 6598 shared addresses (`100.64.0.0/10`) are not LAN-local; see
+/// [`is_allowed_source`] for the policy that can add them.
 pub(crate) fn is_lan_source(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
         IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+/// Whether the `lan_only` filter admits `ip`.
+///
+/// `allow_cgnat` adds the carrier-grade NAT shared address space to the
+/// LAN-local set; nothing wider. It is the operator's explicit opt-in for
+/// clients arriving over Tailscale, carrier NAT, or a similar `100.64/10`
+/// network.
+pub(crate) fn is_allowed_source(ip: IpAddr, allow_cgnat: bool) -> bool {
+    is_lan_source(ip) || (allow_cgnat && is_cgnat_source(ip))
+}
+
+/// Whether `ip` is in the RFC 6598 shared address space, `100.64.0.0/10`.
+pub(crate) fn is_cgnat_source(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            first == 100 && (64..=127).contains(&second)
+        }
+        IpAddr::V6(_) => false,
     }
 }
 
@@ -88,7 +115,7 @@ async fn serve(
             }
             received = socket.recv_from(&mut buf) => {
                 let Ok((len, src)) = received else { break };
-                if cfg.lan_only && !is_lan_source(src.ip()) {
+                if cfg.lan_only && !is_allowed_source(src.ip(), cfg.allow_cgnat) {
                     counters.dropped(DropReason::NonLanSource);
                     continue;
                 }
@@ -224,7 +251,39 @@ mod tests {
         assert!(is_lan_source("127.0.0.1".parse().unwrap()));
         assert!(!is_lan_source("8.8.8.8".parse().unwrap()));
         assert!(!is_lan_source("203.0.113.5".parse().unwrap()));
+        assert!(!is_lan_source("100.64.0.1".parse().unwrap()));
         assert_eq!(DropReason::NonLanSource.as_str(), "non_lan_source");
+    }
+
+    #[test]
+    fn cgnat_is_denied_by_default_and_admitted_only_by_opt_in() {
+        for ip in ["100.64.0.1", "100.127.255.254"] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_cgnat_source(ip), "{ip} is inside 100.64/10");
+            assert!(
+                !is_allowed_source(ip, false),
+                "{ip} must stay dropped while the opt-in is absent"
+            );
+            assert!(
+                is_allowed_source(ip, true),
+                "{ip} must be admitted once the opt-in is set"
+            );
+        }
+
+        // The opt-in stops at the edges of the shared range.
+        for ip in ["100.63.255.255", "100.128.0.1", "8.8.8.8"] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(!is_cgnat_source(ip), "{ip} is outside 100.64/10");
+            assert!(
+                !is_allowed_source(ip, true),
+                "{ip} must not be admitted by the CGNAT opt-in"
+            );
+        }
+
+        // IPv6 is unaffected by the opt-in.
+        let v6: IpAddr = "2606:4700::1111".parse().unwrap();
+        assert!(!is_allowed_source(v6, true));
+        assert!(!is_cgnat_source(v6));
     }
 
     #[tokio::test]
