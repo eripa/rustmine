@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::{RwLock, mpsc};
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::time::{MissedTickBehavior, interval, sleep};
 
 /// Sender ID the router uses for its own probes.
 ///
@@ -24,6 +24,12 @@ const PROBE_SENDER_ID: u64 = 1;
 const SIGNAL_RATE_PER_SEC: u32 = 20;
 /// Burst allowance for client datagrams.
 const SIGNAL_BURST: u32 = 40;
+
+/// Wait before reading again after a failed receive. Doubles per consecutive
+/// failure up to the ceiling, so a socket that is gone for good cannot spin
+/// the loop or flood the log.
+const RECEIVE_ERROR_BACKOFF_MIN: Duration = Duration::from_millis(50);
+const RECEIVE_ERROR_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Map of network ID → connector key.
 pub type NetworkIndex = Arc<RwLock<HashMap<u64, String>>>;
@@ -226,11 +232,31 @@ impl Actor {
         let mut ticker = interval(self.probe_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut limiter = RateLimiter::new(SIGNAL_RATE_PER_SEC, SIGNAL_BURST);
+        let mut backoff = RECEIVE_ERROR_BACKOFF_MIN;
 
         loop {
             tokio::select! {
                 received = self.socket.recv_from(&mut buf) => {
-                    let Ok((len, src)) = received else { break };
+                    let (len, src) = match received {
+                        Ok(received) => {
+                            backoff = RECEIVE_ERROR_BACKOFF_MIN;
+                            received
+                        }
+                        // A receive error is transient in practice, and
+                        // leaving the loop here stopped the connector for the
+                        // rest of the process: the world stayed
+                        // unadvertised and nothing was logged. Retry instead.
+                        Err(error) => {
+                            tracing::warn!(
+                                backend = %self.backend_addr,
+                                %error,
+                                "receive failed; retrying"
+                            );
+                            sleep(backoff).await;
+                            backoff = (backoff * 2).min(RECEIVE_ERROR_BACKOFF_MAX);
+                            continue;
+                        }
+                    };
                     // The backend's own datagrams are answers, not client
                     // traffic; never rate-limit them.
                     if src != self.backend_addr && !limiter.allow(src.ip(), Instant::now()) {
