@@ -6,7 +6,7 @@
 
 ## Intent
 
-The project ships 97 tests and has never measured what they execute. Nobody can
+The project ships 99 tests and has never measured what they execute. Nobody can
 say which lines the suite misses, and the gaps that exist are not visible in
 review. Measure the suite locally with one command, and publish the same
 measurement on every push and pull request so it is visible without a local
@@ -158,8 +158,8 @@ cargo-llvm-cov's per-file table with missed-line counts; `--html`,
 
 Two-phase on purpose: the suite runs once under instrumentation
 (`--no-report`), and the report commands read the same profile data. `--html` and
-`--lcov` cannot be combined in one invocation (checked with 0.9.2; the dev shell
-and CI pin 0.9.1), hence two calls.
+`--lcov` cannot be combined in one invocation (the pinned 0.9.1 rejects the two
+flags together), hence two calls.
 
 `taiki-e/install-action` pulls the release binaries and is what rust-lang's
 repositories use; the alternative, `cargo install cargo-llvm-cov --locked

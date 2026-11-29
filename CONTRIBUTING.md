@@ -53,8 +53,16 @@ just clippy     # cargo clippy --all-targets -- -D warnings
 just sync       # regenerate .github/skills from the submodules
 ```
 
-Coverage is measured, not gated: nothing fails on a percentage. CI runs the same
-command and attaches the table, `lcov.info` and an HTML report to the run.
+Coverage is measured, not gated: nothing fails on a percentage. The Nix shell
+provides `cargo-llvm-cov` 0.9.1; everywhere else install the same version:
+
+```bash
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.9.1
+```
+
+CI runs the same measurement and attaches the table, `lcov.info` and an HTML
+report (written to `target/llvm-cov/html`) to the run.
 
 Nix users can skip installation entirely: `nix develop`, then the same `cargo`
 commands.
