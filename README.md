@@ -187,9 +187,9 @@ YAML with unknown keys rejected, so typos fail at startup.
 |---|---|---|
 | `listen` | `0.0.0.0:7551` | Client-facing NetherNet LAN listener (IPv4 only). |
 | `status_listen` | `127.0.0.1:9101` | Status/health HTTP listener. |
-| `probe_interval` | `1s` | How often each backend is probed. |
-| `unreachable_after` | `3s` | Silence after which a world is unadvertised. |
-| `client_ttl` | `5m` | Client routing entry lifetime. |
+| `probe_interval` | `1s` | How often each backend is probed. Accepted range `10ms`–`300s`. |
+| `unreachable_after` | `3s` | Silence after which a world is unadvertised. At least `probe_interval`, at most `10m`. |
+| `client_ttl` | `5m` | Client routing entry lifetime. Accepted range `1s`–`1h`. |
 | `lan_only` | `true` | Reject discovery from sources outside RFC 1918, loopback and link-local. |
 | `log_format` | `json` | `json` or `pretty`. `RUSTMINE_LOG` sets the filter. |
 | `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). Must be an address assigned to this host; `run` fails otherwise. |
@@ -198,7 +198,8 @@ YAML with unknown keys rejected, so typos fail at startup.
 | `kubernetes.enabled` | `false` | Rejected with a clear error in v1. |
 
 `docker` settings: `enabled` (false), `socket` (`/var/run/docker.sock`),
-`labels` (`rustmine.enable=true`, `manymine.enable=true`), `interval` (`2s`),
+`labels` (`rustmine.enable=true`, `manymine.enable=true`), `interval` (`2s`,
+accepted range `100ms`–`300s`),
 `network` (preferred network, unset), `port` (7551), `published_ports` (false),
 `name_label` (`rustmine.name`), `port_label` (`rustmine.port`).
 

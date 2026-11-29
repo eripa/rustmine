@@ -84,6 +84,30 @@ fn config_rejects_zero_probe_interval() {
 }
 
 #[test]
+fn config_rejects_a_tiny_probe_interval() {
+    let err = Config::from_yaml("probe_interval: 1ms\n").unwrap_err();
+    assert!(err.to_string().contains("probe_interval"), "{err}");
+}
+
+#[test]
+fn config_rejects_a_stale_unreachable_after() {
+    let err = Config::from_yaml("unreachable_after: 11m\n").unwrap_err();
+    assert!(err.to_string().contains("unreachable_after"), "{err}");
+}
+
+#[test]
+fn config_rejects_a_client_ttl_above_one_hour() {
+    let err = Config::from_yaml("client_ttl: 2h\n").unwrap_err();
+    assert!(err.to_string().contains("client_ttl"), "{err}");
+}
+
+#[test]
+fn config_rejects_a_tiny_docker_interval() {
+    let err = Config::from_yaml("docker:\n  interval: 10ms\n").unwrap_err();
+    assert!(err.to_string().contains("docker.interval"), "{err}");
+}
+
+#[test]
 fn config_rejects_unreachable_after_shorter_than_probe_interval() {
     let err = Config::from_yaml("probe_interval: 5s\nunreachable_after: 1s\n").unwrap_err();
     assert!(err.to_string().contains("unreachable_after"), "{err}");

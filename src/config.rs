@@ -6,6 +6,21 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Floor for `probe_interval`, guarding against spinning probe tickers.
+const MIN_PROBE_INTERVAL: Duration = Duration::from_millis(10);
+/// Ceiling for `probe_interval`.
+const MAX_PROBE_INTERVAL: Duration = Duration::from_secs(300);
+/// Floor for `docker.interval`, guarding against spinning reconcile tickers.
+const MIN_DOCKER_INTERVAL: Duration = Duration::from_millis(100);
+/// Ceiling for `docker.interval`.
+const MAX_DOCKER_INTERVAL: Duration = Duration::from_secs(300);
+/// Floor for `client_ttl`.
+const MIN_CLIENT_TTL: Duration = Duration::from_secs(1);
+/// Ceiling for `client_ttl`, bounding stale routing entries.
+const MAX_CLIENT_TTL: Duration = Duration::from_secs(3600);
+/// Ceiling for `unreachable_after`, bounding how long a dead backend is advertised.
+const MAX_UNREACHABLE_AFTER: Duration = Duration::from_secs(600);
+
 /// Log output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -185,20 +200,35 @@ impl Config {
             );
         }
 
-        if self.probe_interval.is_zero() {
-            bail!("probe_interval must be greater than zero");
+        if !(MIN_PROBE_INTERVAL..=MAX_PROBE_INTERVAL).contains(&self.probe_interval) {
+            bail!(
+                "probe_interval must be between {MIN_PROBE_INTERVAL:?} and {MAX_PROBE_INTERVAL:?}, got {:?}",
+                self.probe_interval
+            );
         }
-        if self.docker.interval.is_zero() {
-            bail!("docker.interval must be greater than zero");
+        if !(MIN_DOCKER_INTERVAL..=MAX_DOCKER_INTERVAL).contains(&self.docker.interval) {
+            bail!(
+                "docker.interval must be between {MIN_DOCKER_INTERVAL:?} and {MAX_DOCKER_INTERVAL:?}, got {:?}",
+                self.docker.interval
+            );
         }
-        if self.client_ttl.is_zero() {
-            bail!("client_ttl must be greater than zero");
+        if !(MIN_CLIENT_TTL..=MAX_CLIENT_TTL).contains(&self.client_ttl) {
+            bail!(
+                "client_ttl must be between {MIN_CLIENT_TTL:?} and {MAX_CLIENT_TTL:?}, got {:?}",
+                self.client_ttl
+            );
         }
         if self.unreachable_after < self.probe_interval {
             bail!(
                 "unreachable_after ({:?}) must be at least probe_interval ({:?})",
                 self.unreachable_after,
                 self.probe_interval
+            );
+        }
+        if self.unreachable_after > MAX_UNREACHABLE_AFTER {
+            bail!(
+                "unreachable_after must be at most {MAX_UNREACHABLE_AFTER:?}, got {:?}",
+                self.unreachable_after
             );
         }
 
