@@ -26,7 +26,7 @@
       packages = forSystems linuxSystems (pkgs: rec {
         rustmine = pkgs.rustPlatform.buildRustPackage {
           pname = "rustmine";
-          version = "0.3.0";
+          version = "0.3.1";
           src = pkgs.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
 
