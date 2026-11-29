@@ -202,6 +202,7 @@ YAML with unknown keys rejected, so typos fail at startup.
 accepted range `100ms`–`300s`),
 `network` (preferred network, unset), `port` (7551), `published_ports` (false),
 `name_label` (`rustmine.name`), `port_label` (`rustmine.port`).
+Each `labels` entry must be `key=value`; bare keys are rejected at startup.
 
 ## Providers
 

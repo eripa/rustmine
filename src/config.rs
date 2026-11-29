@@ -239,6 +239,15 @@ impl Config {
             bail!("the Kubernetes provider is not implemented in this milestone");
         }
 
+        for label in &self.docker.labels {
+            let Some((key, _)) = label.split_once('=') else {
+                bail!("docker.labels entry '{label}' must be key=value");
+            };
+            if key.is_empty() {
+                bail!("docker.labels entry '{label}' has an empty key; expected key=value");
+            }
+        }
+
         for backend in &self.static_backends {
             static_backend_target(backend)?;
             if static_backend_points_at_router(backend, self.listen) {

@@ -170,3 +170,20 @@ fn an_unassigned_advertise_address_is_rejected() {
     let cfg = Config::from_yaml("advertise_address: 198.51.100.7\n").unwrap();
     assert!(cfg.check_local_advertise_address().is_err());
 }
+
+#[test]
+fn config_rejects_a_bare_docker_label() {
+    let err = Config::from_yaml("docker:\n  labels:\n    - rustmine.enable\n").unwrap_err();
+    assert!(err.to_string().contains("key=value"), "{err}");
+}
+
+#[test]
+fn config_rejects_a_docker_label_with_an_empty_key() {
+    let err = Config::from_yaml("docker:\n  labels:\n    - \"=true\"\n").unwrap_err();
+    assert!(err.to_string().contains("key=value"), "{err}");
+}
+
+#[test]
+fn config_accepts_an_empty_docker_label_value() {
+    Config::from_yaml("docker:\n  labels:\n    - \"rustmine.enable=\"\n").unwrap();
+}
