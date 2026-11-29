@@ -1,6 +1,6 @@
 [package]
 name = "rustmine"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 # Edition 2024 needs 1.85; `is_multiple_of` needs 1.87; let-chains
 # (`if let ... && ...` in connector.rs and docker.rs) need 1.88.
