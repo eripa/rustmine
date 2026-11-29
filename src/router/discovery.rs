@@ -12,6 +12,12 @@ use tokio::net::UdpSocket;
 use tokio::sync::{RwLock, watch};
 use tokio::task::JoinHandle;
 
+/// Wait before reading again after a failed receive. Doubles per consecutive
+/// failure up to the ceiling, so a socket that is gone for good cannot spin
+/// the loop or flood the log.
+const RECEIVE_ERROR_BACKOFF_MIN: Duration = Duration::from_millis(50);
+const RECEIVE_ERROR_BACKOFF_MAX: Duration = Duration::from_secs(30);
+
 /// Listener address and rate limits.
 #[derive(Debug, Clone)]
 pub struct DiscoveryConfig {
@@ -105,6 +111,7 @@ async fn serve(
 ) {
     let mut buf = vec![0u8; MAX_DATAGRAM];
     let mut limiter = RateLimiter::new(cfg.rate_limit_per_sec, cfg.rate_limit_burst);
+    let mut backoff = RECEIVE_ERROR_BACKOFF_MIN;
 
     loop {
         tokio::select! {
@@ -114,7 +121,21 @@ async fn serve(
                 }
             }
             received = socket.recv_from(&mut buf) => {
-                let Ok((len, src)) = received else { break };
+                let (len, src) = match received {
+                    Ok(received) => {
+                        backoff = RECEIVE_ERROR_BACKOFF_MIN;
+                        received
+                    }
+                    // A receive error is transient in practice, and leaving
+                    // the loop here stopped the listener for the rest of the
+                    // process with nothing in the log. Retry instead.
+                    Err(error) => {
+                        tracing::warn!(%error, "discovery receive failed; retrying");
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(RECEIVE_ERROR_BACKOFF_MAX);
+                        continue;
+                    }
+                };
                 if cfg.lan_only && !is_allowed_source(src.ip(), cfg.allow_cgnat) {
                     counters.dropped(DropReason::NonLanSource);
                     continue;
