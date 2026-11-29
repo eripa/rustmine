@@ -134,6 +134,14 @@ fn config_defaults_to_lan_only() {
 }
 
 #[test]
+fn cgnat_is_opt_in() {
+    assert!(!Config::from_yaml("{}").unwrap().allow_cgnat);
+    let cfg = Config::from_yaml("allow_cgnat: true\n").unwrap();
+    assert!(cfg.allow_cgnat);
+    assert!(cfg.lan_only, "the opt-in must not turn the LAN filter off");
+}
+
+#[test]
 fn warnings_are_empty_for_the_secure_defaults() {
     assert!(Config::from_yaml("{}").unwrap().warnings().is_empty());
 }

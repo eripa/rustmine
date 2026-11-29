@@ -29,7 +29,8 @@ YAML with unknown keys rejected, so typos fail at startup.
 | `probe_interval` | `1s` | How often each backend is probed. Accepted range `10ms`–`300s`. |
 | `unreachable_after` | `3s` | Silence after which a world is unadvertised. At least `probe_interval`, at most `10m`. |
 | `client_ttl` | `5m` | Client routing entry lifetime. Accepted range `1s`–`1h`. |
-| `lan_only` | `true` | Reject discovery from sources outside RFC 1918, loopback and link-local. |
+| `lan_only` | `true` | Reject discovery from sources outside RFC 1918, loopback and link-local. IPv6 sources pass only from loopback, unique-local and link-local. |
+| `allow_cgnat` | `false` | With `lan_only` on, also accept the RFC 6598 shared address space `100.64.0.0/10` (Tailscale, some carrier NATs). Admits that range only; global unicast stays rejected. |
 | `log_format` | `json` | `json` or `pretty`. `RUSTMINE_LOG` sets the filter. |
 | `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). Must be an address assigned to this host; `run` fails otherwise. |
 | `docker.*` | see below | Docker label provider. |
@@ -80,7 +81,9 @@ backend removed from its provider loses its series instead of sticking at its
 last value, and a backend whose connector never started has no
 `rustmine_backend_reachable` series at all — only
 `rustmine_connector_start_errors_total` records it. Setting `lan_only: false`
-accepts discovery requests from any source and logs a warning at startup.
+accepts discovery requests from any source and logs a warning at startup;
+setting `allow_cgnat: true` admits `100.64.0.0/10` while the LAN filter stays
+on.
 
 Example alerts:
 

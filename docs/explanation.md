@@ -155,7 +155,8 @@ Signaling datagrams are counted by reason, and `/status` reports
 the router could not send over its socket and one that a connector channel
 refused to accept (backpressure or a stopped connector). `non_lan_source` is
 counted when `lan_only` is on and a discovery request arrives from outside RFC
-1918, loopback, or link-local.
+1918, loopback, or link-local, and outside `100.64.0.0/10` when `allow_cgnat`
+is set.
 
 ## Deployment shapes
 

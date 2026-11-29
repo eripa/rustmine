@@ -51,10 +51,17 @@ pub struct Config {
     /// Client routing entry lifetime.
     #[serde(default = "default_client_ttl", with = "humantime_serde")]
     pub client_ttl: Duration,
-    /// Drop client datagrams from sources outside RFC 1918, loopback and
-    /// link-local addresses.
+    /// Drop client datagrams from sources outside RFC 1918, loopback,
+    /// link-local, and (when `allow_cgnat` is set) the RFC 6598 shared
+    /// address space.
     #[serde(default = "default_lan_only")]
     pub lan_only: bool,
+    /// Also accept discovery from the RFC 6598 shared address space
+    /// (`100.64.0.0/10`): Tailscale and some carrier NATs hand out addresses
+    /// there, and they are neither RFC 1918 nor global unicast. Off by
+    /// default; only meaningful while `lan_only` is set.
+    #[serde(default)]
+    pub allow_cgnat: bool,
     /// Log output format.
     #[serde(default)]
     pub log_format: LogFormat,
@@ -143,6 +150,7 @@ impl Default for Config {
             unreachable_after: default_unreachable_after(),
             client_ttl: default_client_ttl(),
             lan_only: default_lan_only(),
+            allow_cgnat: false,
             log_format: LogFormat::default(),
             docker: DockerConfig::default(),
             static_backends: Vec::new(),
