@@ -24,6 +24,12 @@ pub struct InvalidDatagram;
 /// Largest datagram `open` accepts, matching the maximum UDP payload.
 pub const MAX_OPEN_DATAGRAM: usize = 65_507;
 
+/// Largest plaintext whose sealed datagram still fits [`MAX_OPEN_DATAGRAM`].
+///
+/// The sealed form is the MAC prefix followed by the padded plaintext, so this
+/// is the bound an encoder must respect to produce something `open` accepts.
+pub const MAX_SEALED_PLAINTEXT: usize = MAX_OPEN_DATAGRAM - MAC_LEN - BLOCK;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenError {
     TooLarge,
