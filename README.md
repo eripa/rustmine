@@ -59,19 +59,19 @@ advertisement, which is why the router needs one socket per world.
 
 Prebuilt Linux binaries (x86_64 and aarch64) are attached to every
 [release](https://github.com/eripa/rustmine/releases), with a `SHA256SUMS`
-file. The example below pins `v0.1.0`; substitute the current tag.
+file. The example below pins `v0.2.0`; substitute the current tag.
 
 ```bash
-curl -LO https://github.com/eripa/rustmine/releases/download/v0.1.0/rustmine-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-tar xzf rustmine-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd rustmine-v0.1.0-x86_64-unknown-linux-gnu
+curl -LO https://github.com/eripa/rustmine/releases/download/v0.2.0/rustmine-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf rustmine-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd rustmine-v0.2.0-x86_64-unknown-linux-gnu
 ./rustmine check --config rustmine.yaml
 ```
 
 The same tag publishes the container image to GHCR:
 
 ```bash
-docker run --rm ghcr.io/eripa/rustmine:v0.1.0 check --config /config/rustmine.yaml
+docker run --rm ghcr.io/eripa/rustmine:v0.2.0 check --config /config/rustmine.yaml
 ```
 
 From source (Rust 1.88 or newer):
@@ -232,7 +232,7 @@ docker run --network host \
   --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock:ro \
   -v "$PWD/config/rustmine.yaml:/config/rustmine.yaml:ro" \
-  ghcr.io/eripa/rustmine:v0.1.0
+  ghcr.io/eripa/rustmine:v0.2.0
 ```
 
 `just docker` builds the same image locally as `rustmine:dev` if you have
@@ -248,9 +248,98 @@ The image already contains the repository's `config/rustmine.yaml` at
 `/config/rustmine.yaml`, so the config `-v` is optional: it is how you override
 the shipped default.
 
+### Docker Compose
+
+A complete stack: the router plus two worlds for it to advertise. Save it as
+`compose.yaml`.
+
+```yaml
+services:
+  rustmine:
+    image: ghcr.io/eripa/rustmine:v0.2.0
+    restart: unless-stopped
+    # UDP 7551 broadcasts, and the worlds' bridge addresses, are only reachable
+    # from the host's network namespace.
+    network_mode: host
+    cap_drop: [ ALL ]
+    security_opt:
+      - no-new-privileges:true
+    # The image runs as nonroot and the socket is mode 660, so the router joins
+    # the socket's group; `rustmine docker-socket-gid` prints that group.
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID, for example: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro ghcr.io/eripa/rustmine:v0.2.0 docker-socket-gid}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  world-a:
+    image: itzg/minecraft-bedrock-server
+    restart: unless-stopped
+    environment:
+      EULA: "TRUE"
+      SERVER_NAME: "World A"
+      # One UDP port per player; the same range is published below.
+      MAX_PLAYERS: "2"
+      SERVER_UDP_PORTS: "${LAN_IP:?set LAN_IP to this host's LAN address}:19500-19501:19500-19501"
+      # An enabled but empty allow-list refuses every player. Lowercase only.
+      ALLOW_LIST: "false"
+    ports:
+      - "19500-19501:19500-19501/udp"
+    volumes:
+      - world-a-data:/data
+    labels:
+      - rustmine.enable=true
+    # The stock healthcheck speaks RakNet and reports unhealthy under NetherNet.
+    healthcheck:
+      disable: true
+    networks: [ minecraft ]
+
+  world-b:
+    image: itzg/minecraft-bedrock-server
+    restart: unless-stopped
+    environment:
+      EULA: "TRUE"
+      SERVER_NAME: "World B"
+      MAX_PLAYERS: "2"
+      SERVER_UDP_PORTS: "${LAN_IP}:19510-19511:19510-19511"
+      ALLOW_LIST: "false"
+    ports:
+      - "19510-19511:19510-19511/udp"
+    volumes:
+      - world-b-data:/data
+    labels:
+      - rustmine.enable=true
+    healthcheck:
+      disable: true
+    networks: [ minecraft ]
+
+volumes:
+  world-a-data:
+  world-b-data:
+
+networks:
+  # The shipped config prefers a network called `minecraft`, and Compose would
+  # otherwise prefix the project name.
+  minecraft:
+    name: minecraft
+```
+
+`LAN_IP` is the address clients use for gameplay: this host's LAN address, not
+a container's. Put it and `DOCKER_GID` in an `.env` file next to `compose.yaml`
+(Compose reads it automatically), then:
+
+```bash
+docker compose up -d
+```
+
+`rustmine.enable=true` is the label the Docker provider looks for;
+`manymine.enable=true` works too, so existing worlds keep their label. The
+router's shipped config already enables the provider with that label and the
+`minecraft` network, so no config file is needed to start.
+
 Each world keeps its own public UDP range for gameplay
-(`SERVER_UDP_PORTS=<public-ip>:<public-port>:<local-port>`) and publishes that
-UDP port. Do not publish TCP 19132 or UDP 7551 for LAN play.
+(`SERVER_UDP_PORTS=<public-ip>:<public-range>:<local-range>`) and publishes that
+UDP range. Do not publish TCP 19132 or UDP 7551 for LAN play: rustmine owns
+discovery on 7551, and clients reach each world through it.
 
 ## NixOS deployment
 
@@ -418,7 +507,7 @@ the LAN.
 Recorded run (BDS 1.26.66, Docker-in-Docker, 2026-11-22):
 
 ```json
-{"version":"0.1.0","listen":"0.0.0.0:7551",
+{"version":"0.2.0","listen":"0.0.0.0:7551",
  "providers":[{"name":"static","ok":true,"backends":0},
               {"name":"docker","ok":true,"backends":2}],
  "backends":[
