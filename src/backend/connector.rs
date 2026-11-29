@@ -3,6 +3,7 @@
 use crate::backend::spec::BackendSpec;
 use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
 use crate::router::client_table::ClientTable;
+use crate::router::rate_limit::RateLimiter;
 use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -18,6 +19,11 @@ use tokio::time::{MissedTickBehavior, interval};
 /// Must be nonzero: BDS ignores LAN discovery requests whose sender ID is 0,
 /// which was confirmed against a live 1.26.66 world.
 const PROBE_SENDER_ID: u64 = 1;
+
+/// Sustained client datagrams per second per source IP on a connector socket.
+const SIGNAL_RATE_PER_SEC: u32 = 20;
+/// Burst allowance for client datagrams.
+const SIGNAL_BURST: u32 = 40;
 
 /// Map of network ID → connector key.
 pub type NetworkIndex = Arc<RwLock<HashMap<u64, String>>>;
@@ -204,11 +210,18 @@ impl Actor {
         let mut buf = vec![0u8; MAX_DATAGRAM];
         let mut ticker = interval(self.probe_interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut limiter = RateLimiter::new(SIGNAL_RATE_PER_SEC, SIGNAL_BURST);
 
         loop {
             tokio::select! {
                 received = self.socket.recv_from(&mut buf) => {
                     let Ok((len, src)) = received else { break };
+                    // The backend's own datagrams are answers, not client
+                    // traffic; never rate-limit them.
+                    if src != self.backend_addr && !limiter.allow(src.ip(), Instant::now()) {
+                        self.counters.dropped(DropReason::RateLimited);
+                        continue;
+                    }
                     self.handle_datagram(&buf[..len], src).await;
                 }
                 _ = ticker.tick() => {

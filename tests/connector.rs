@@ -245,3 +245,72 @@ async fn a_forward_to_an_unroutable_backend_counts_send_failed() {
         "each failed forward should be counted as send_failed"
     );
 }
+
+#[tokio::test]
+async fn connector_rate_limits_client_signals_per_source() {
+    let backend = FakeBackend::start(1).await;
+    let counters = Arc::new(Counters::default());
+    let handle = spawn_connector(
+        BackendSpec {
+            provider: "static".into(),
+            id: "dev".into(),
+            name: "dev".into(),
+            address: backend.addr().to_string(),
+        },
+        ConnectorConfig {
+            probe_interval: Duration::from_millis(20),
+            unreachable_after: Duration::from_secs(2),
+            advertise_address: Some("127.0.0.1".parse().unwrap()),
+        },
+        Arc::new(ClientTable::new(Duration::from_secs(60), 16)),
+        Arc::new(RwLock::new(HashMap::new())),
+        counters.clone(),
+    )
+    .await
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if handle.state().read().await.network_id == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let signal = rustmine::nethernet::message::Signal {
+        kind: rustmine::nethernet::message::SignalKind::ConnectRequest,
+        connection_id: 1,
+        payload: "v=0".to_string(),
+    };
+    let datagram = rustmine::nethernet::codec::encode_message(0xabc, 1, &signal).unwrap();
+    for _ in 0..100 {
+        client.send_to(&datagram, handle.addr).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert!(
+        counters.dropped_count(DropReason::RateLimited) > 0,
+        "flooding a connector socket must hit the token bucket"
+    );
+    // Each admitted CONNECTREQUEST is a client signal forwarded to the backend
+    // (burst 40 plus the refill during the 200 ms drain, ≈40–58), and each of
+    // those draws a backend answer the connector relays and counts too.
+    // Backend answers are never rate-limited, so the budget covers both
+    // directions. Three cases, by whether the `src != self.backend_addr`
+    // exemption is in place:
+    //   exemption present            → ≈80–100 forwards (client + answers)
+    //   exemption absent             → ≈44 (only client signals; the ~40
+    //                                  answers are dropped by the limiter)
+    //   no limiter at all            → ≈200 (all 100 datagrams, both ways)
+    // The band 60..=120 separates the first case from the other two.
+    let forwarded = counters.signals_forwarded.get();
+    assert!(
+        (60..=120).contains(&forwarded),
+        "expected 60..=120 forwards (exemption present ≈80–100, exemption \
+         absent ≈44, no limiter ≈200), got {forwarded}"
+    );
+}
