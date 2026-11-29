@@ -47,10 +47,22 @@ Never edit it by hand; edit the submodule and run `just sync`.
 ```bash
 just build      # cargo build
 just test       # cargo test — unit and integration tests
+just coverage   # cargo llvm-cov — per-file table (add --html for a report)
 just fmt        # cargo fmt --check
 just clippy     # cargo clippy --all-targets -- -D warnings
 just sync       # regenerate .github/skills from the submodules
 ```
+
+Coverage is measured, not gated: nothing fails on a percentage. The Nix shell
+provides `cargo-llvm-cov` 0.9.1; everywhere else install the same version:
+
+```bash
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.9.1
+```
+
+CI runs the same measurement and attaches the table, `lcov.info` and an HTML
+report (written to `target/llvm-cov/html`) to the run.
 
 Nix users can skip installation entirely: `nix develop`, then the same `cargo`
 commands.

@@ -30,6 +30,10 @@ build:
 test:
     cargo test
 
+# Measure test coverage over the suite; `just coverage --html` writes the report.
+coverage *args:
+    cargo llvm-cov {{args}}
+
 # Check formatting.
 fmt:
     cargo fmt --check
