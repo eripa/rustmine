@@ -3,6 +3,8 @@
 <p align="center">
   <a href="https://github.com/eripa/rustmine/actions/workflows/ci.yml"><img src="https://github.com/eripa/rustmine/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="https://github.com/eripa/rustmine/actions/workflows/release.yml"><img src="https://github.com/eripa/rustmine/actions/workflows/release.yml/badge.svg" alt="release"></a>
+  <a href="https://github.com/eripa/rustmine/releases/latest"><img src="https://img.shields.io/github/v/release/eripa/rustmine" alt="latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/eripa/rustmine" alt="license"></a>
 </p>
 
 Puts every world on your Bedrock server into one LAN Games list, without
