@@ -5,6 +5,13 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// A backend's row key.
+///
+/// Interned once per connector from its registry key, so a relayed datagram
+/// does not build a `String` merely to look up a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BackendId(u32);
+
 #[derive(Debug, Clone, Copy)]
 struct Entry {
     addr: SocketAddr,
@@ -17,13 +24,15 @@ struct Entry {
 /// caused it are never observed apart.
 #[derive(Debug, Default)]
 struct TableState {
-    entries: HashMap<(String, u64), Entry>,
+    entries: HashMap<(BackendId, u64), Entry>,
+    /// Backend name to id, written once per connector.
+    ids: HashMap<String, BackendId>,
     /// Sequence number handed to the next entry.
     next_seq: u64,
     /// Insertion-order tokens, oldest first. A token names the entry it
     /// describes by `(backend, client id, seq)`; a token whose entry has been
     /// refreshed or removed no longer matches and is skipped on eviction.
-    order: VecDeque<(String, u64, u64)>,
+    order: VecDeque<(BackendId, u64, u64)>,
 }
 
 /// Bounded, expiring client routing table.
@@ -44,14 +53,32 @@ impl ClientTable {
         }
     }
 
+    /// The row key for `backend`, allocated once and reused from then on.
+    pub fn intern(&self, backend: &str) -> BackendId {
+        let mut state = self.state.lock().expect("client table poisoned");
+        if let Some(id) = state.ids.get(backend) {
+            return *id;
+        }
+
+        let id = BackendId(state.ids.len() as u32);
+        state.ids.insert(backend.to_string(), id);
+        id
+    }
+
     /// Record where `client_id` is reachable for `backend`.
     ///
     /// Returns `true` when the client id was already known at a different
     /// address, which the caller counts as possible spoofing. The entry is
     /// overwritten regardless: a client that roams must keep working.
-    pub fn insert(&self, backend: &str, client_id: u64, addr: SocketAddr, now: Instant) -> bool {
+    pub fn insert(
+        &self,
+        backend: BackendId,
+        client_id: u64,
+        addr: SocketAddr,
+        now: Instant,
+    ) -> bool {
         let mut state = self.state.lock().expect("client table poisoned");
-        let key = (backend.to_string(), client_id);
+        let key = (backend, client_id);
 
         let replaced = state
             .entries
@@ -72,14 +99,14 @@ impl ClientTable {
         let seq = state.next_seq;
         state.next_seq = state.next_seq.wrapping_add(1);
         state.entries.insert(
-            key.clone(),
+            key,
             Entry {
                 addr,
                 seen: now,
                 seq,
             },
         );
-        state.order.push_back((key.0, key.1, seq));
+        state.order.push_back((backend, client_id, seq));
 
         // Refreshed entries leave their old token behind; drop those once they
         // outnumber the live ones many times over.
@@ -111,18 +138,21 @@ impl ClientTable {
     }
 
     /// Drop tokens whose entry has since been refreshed or removed.
-    fn compact(order: &mut VecDeque<(String, u64, u64)>, entries: &HashMap<(String, u64), Entry>) {
+    fn compact(
+        order: &mut VecDeque<(BackendId, u64, u64)>,
+        entries: &HashMap<(BackendId, u64), Entry>,
+    ) {
         order.retain(|(backend, id, seq)| {
             entries
-                .get(&(backend.clone(), *id))
+                .get(&(*backend, *id))
                 .is_some_and(|entry| entry.seq == *seq)
-        });
+        })
     }
 
     /// Look up a live client address, expiring the entry if it is stale.
-    pub fn get(&self, backend: &str, client_id: u64, now: Instant) -> Option<SocketAddr> {
+    pub fn get(&self, backend: BackendId, client_id: u64, now: Instant) -> Option<SocketAddr> {
         let mut state = self.state.lock().expect("client table poisoned");
-        let key = (backend.to_string(), client_id);
+        let key = (backend, client_id);
 
         let entry = state.entries.get(&key).copied()?;
         if now.saturating_duration_since(entry.seen) > self.ttl {
