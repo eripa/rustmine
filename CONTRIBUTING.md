@@ -81,8 +81,10 @@ just lab-down     # stop everything
 ```
 
 `cargo run --example discovery-probe -- 255.255.255.255:7551` sends one
-discovery request the way a client does. The README's "Two-world lab" and
-"Real-client gate" sections explain what each shape can and cannot prove.
+discovery request the way a client does. The
+[two-world lab](docs/reference.md#two-world-lab) and
+[real-client gate](docs/reference.md#real-client-gate) sections explain what
+each shape can and cannot prove.
 
 Wire formats are covered by fixtures in `tests/fixtures/`. If you change the
 codec, add a fixture for the new shape rather than loosening an assertion.
