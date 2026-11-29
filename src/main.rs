@@ -15,7 +15,10 @@ fn main() -> Result<()> {
 
     match cli.command.unwrap_or(Command::Run) {
         Command::Check => {
-            Config::load(&cli.config)?;
+            let config = Config::load(&cli.config)?;
+            for warning in config.warnings() {
+                eprintln!("warning: {warning}");
+            }
             println!("configuration OK");
             Ok(())
         }
@@ -48,6 +51,10 @@ fn main() -> Result<()> {
 fn run(config_path: PathBuf) -> Result<()> {
     let config = Config::load(&config_path)?;
     init_logging(config.log_format);
+
+    for warning in config.warnings() {
+        tracing::warn!("{warning}");
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

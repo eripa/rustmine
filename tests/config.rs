@@ -95,3 +95,23 @@ fn config_defaults_to_lan_only() {
     assert!(cfg.lan_only);
     assert!(!Config::from_yaml("lan_only: false\n").unwrap().lan_only);
 }
+
+#[test]
+fn warnings_are_empty_for_the_secure_defaults() {
+    assert!(Config::from_yaml("{}").unwrap().warnings().is_empty());
+}
+
+#[test]
+fn a_non_loopback_status_listener_warns() {
+    let cfg = Config::from_yaml("status_listen: 0.0.0.0:9101\n").unwrap();
+    let warnings = cfg.warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("status_listen"), "{warnings:?}");
+}
+
+#[test]
+fn disabling_lan_only_warns() {
+    let warnings = Config::from_yaml("lan_only: false\n").unwrap().warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("lan_only"), "{warnings:?}");
+}

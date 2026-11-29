@@ -212,6 +212,22 @@ impl Config {
 
         Ok(())
     }
+
+    /// Operator warnings that do not make the configuration invalid.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if !self.status_listen.ip().is_loopback() {
+            warnings.push(format!(
+                "status_listen {} is not loopback; /status and /metrics have no authentication",
+                self.status_listen
+            ));
+        }
+        if !self.lan_only {
+            warnings
+                .push("lan_only is false; discovery accepts requests from any source".to_string());
+        }
+        warnings
+    }
 }
 
 /// Split a static address into host and port, rejecting malformed entries.
