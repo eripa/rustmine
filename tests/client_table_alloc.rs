@@ -40,16 +40,17 @@ fn inserting_at_capacity_does_not_allocate_per_tracked_client() {
     const CAPACITY: usize = 2048;
 
     let table = ClientTable::new(Duration::from_secs(300), CAPACITY);
+    let world = table.intern("static/world");
     let start = Instant::now();
 
     for i in 0..CAPACITY as u64 {
-        table.insert("static/world", i, addr(1000 + (i % 1000) as u16), start);
+        table.insert(world, i, addr(1000 + (i % 1000) as u16), start);
     }
 
     // Every prior slot is full; this insert must evict one entry first.
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     table.insert(
-        "static/world",
+        world,
         CAPACITY as u64,
         addr(999),
         start + Duration::from_millis(1),
@@ -67,17 +68,39 @@ fn inserting_at_capacity_does_not_allocate_per_tracked_client() {
 #[test]
 fn eviction_keeps_the_most_recently_seen_entries() {
     let table = ClientTable::new(Duration::from_secs(300), 3);
+    let world = table.intern("static/world");
     let start = Instant::now();
 
-    table.insert("static/world", 1, addr(1), start);
-    table.insert("static/world", 2, addr(2), start + Duration::from_millis(1));
-    table.insert("static/world", 3, addr(3), start + Duration::from_millis(2));
+    table.insert(world, 1, addr(1), start);
+    table.insert(world, 2, addr(2), start + Duration::from_millis(1));
+    table.insert(world, 3, addr(3), start + Duration::from_millis(2));
     // The oldest is id 1; evict it.
-    table.insert("static/world", 4, addr(4), start + Duration::from_millis(3));
+    table.insert(world, 4, addr(4), start + Duration::from_millis(3));
 
     let now = start + Duration::from_millis(4);
-    assert_eq!(table.get("static/world", 1, now), None, "oldest evicted");
-    assert!(table.get("static/world", 2, now).is_some());
-    assert!(table.get("static/world", 3, now).is_some());
-    assert!(table.get("static/world", 4, now).is_some());
+    assert_eq!(table.get(world, 1, now), None, "oldest evicted");
+    assert!(table.get(world, 2, now).is_some());
+    assert!(table.get(world, 3, now).is_some());
+    assert!(table.get(world, 4, now).is_some());
+}
+
+#[test]
+fn refreshing_and_looking_up_a_client_does_not_allocate() {
+    let table = ClientTable::new(Duration::from_secs(300), 16);
+    let world = table.intern("static/world");
+    let now = Instant::now();
+    table.insert(world, 7, addr(1000), now);
+
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    table.insert(world, 7, addr(1000), now);
+    assert!(table.get(world, 7, now).is_some());
+    let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+
+    // One stray allocation is allowed because the counter is shared with the
+    // tests running in parallel; before the key was interned this pair built
+    // two `String`s.
+    assert!(
+        allocated <= 1,
+        "a refresh and a lookup allocated {allocated} times"
+    );
 }

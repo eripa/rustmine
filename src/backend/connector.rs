@@ -2,7 +2,7 @@
 
 use crate::backend::spec::BackendSpec;
 use crate::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
-use crate::router::client_table::ClientTable;
+use crate::router::client_table::{BackendId, ClientTable};
 use crate::router::rate_limit::RateLimiter;
 use crate::status::{Counters, DropReason};
 use std::collections::HashMap;
@@ -126,6 +126,7 @@ pub async fn spawn_connector(
     let addr = socket.local_addr()?;
 
     let key = format!("{}/{}", spec.provider, spec.id);
+    let client_key = clients.intern(&key);
     let state = Arc::new(RwLock::new(BackendState::default()));
     let (tx, commands) = mpsc::channel(64);
 
@@ -133,6 +134,7 @@ pub async fn spawn_connector(
         socket,
         backend_addr,
         key: key.clone(),
+        client_key,
         backend: spec.name.clone(),
         provider: spec.provider.clone(),
         probe_interval: cfg.probe_interval,
@@ -189,6 +191,8 @@ struct Actor {
     socket: UdpSocket,
     backend_addr: SocketAddr,
     key: String,
+    /// `key`, interned once as this backend's row key in the client table.
+    client_key: BackendId,
     /// The backend's configured display name, for metric labels.
     backend: String,
     /// The backend's provider, for metric labels.
@@ -338,7 +342,7 @@ impl Actor {
                     // A client addressing this backend: remember it, relay.
                     if self
                         .clients
-                        .insert(&self.key, sender_id, src, Instant::now())
+                        .insert(self.client_key, sender_id, src, Instant::now())
                     {
                         self.counters.client_id_conflicts.inc();
                         tracing::debug!(
@@ -359,7 +363,10 @@ impl Actor {
                     }
                 } else {
                     // This backend addressing a client: relay or drop.
-                    match self.clients.get(&self.key, recipient_id, Instant::now()) {
+                    match self
+                        .clients
+                        .get(self.client_key, recipient_id, Instant::now())
+                    {
                         Some(addr) => {
                             if self.socket.send_to(datagram, addr).await.is_ok() {
                                 self.counters.signals_forwarded.inc();
@@ -405,7 +412,7 @@ impl Actor {
             }) => {
                 if self
                     .clients
-                    .insert(&self.key, sender_id, client_addr, Instant::now())
+                    .insert(self.client_key, sender_id, client_addr, Instant::now())
                 {
                     self.counters.client_id_conflicts.inc();
                     tracing::debug!(

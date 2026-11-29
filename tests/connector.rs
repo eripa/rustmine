@@ -14,34 +14,36 @@ use tokio::sync::RwLock;
 #[test]
 fn client_table_expires_and_bounds_entries() {
     let table = ClientTable::new(Duration::from_secs(5), 2);
+    let b = table.intern("b");
     let now = Instant::now();
     let a: std::net::SocketAddr = "127.0.0.1:1000".parse().unwrap();
-    table.insert("b", 1, a, now);
-    assert_eq!(table.get("b", 1, now), Some(a));
-    assert_eq!(table.get("b", 1, now + Duration::from_secs(6)), None);
-    table.insert("b", 2, "127.0.0.1:1001".parse().unwrap(), now);
-    table.insert("b", 3, "127.0.0.1:1002".parse().unwrap(), now);
+    table.insert(b, 1, a, now);
+    assert_eq!(table.get(b, 1, now), Some(a));
+    assert_eq!(table.get(b, 1, now + Duration::from_secs(6)), None);
+    table.insert(b, 2, "127.0.0.1:1001".parse().unwrap(), now);
+    table.insert(b, 3, "127.0.0.1:1002".parse().unwrap(), now);
     assert_eq!(table.len(), 2);
 }
 
 #[test]
 fn client_table_reports_an_address_change_and_keeps_the_refreshed_entry() {
     let table = ClientTable::new(Duration::from_secs(5), 2);
+    let b_key = table.intern("b");
     let now = Instant::now();
     let a: std::net::SocketAddr = "127.0.0.1:1000".parse().unwrap();
     let b: std::net::SocketAddr = "127.0.0.1:1001".parse().unwrap();
     let c: std::net::SocketAddr = "127.0.0.1:1002".parse().unwrap();
 
-    assert!(!table.insert("b", 1, a, now));
-    assert!(!table.insert("b", 2, b, now));
-    assert!(table.insert("b", 1, b, now), "same id, new address");
-    assert!(!table.insert("b", 1, b, now), "same id, same address");
+    assert!(!table.insert(b_key, 1, a, now));
+    assert!(!table.insert(b_key, 2, b, now));
+    assert!(table.insert(b_key, 1, b, now), "same id, new address");
+    assert!(!table.insert(b_key, 1, b, now), "same id, same address");
 
     // Refresh id 2, then overflow: the idle entry goes, the refreshed one stays.
-    table.insert("b", 2, b, now + Duration::from_millis(1));
-    table.insert("b", 3, c, now + Duration::from_millis(2));
-    assert_eq!(table.get("b", 2, now + Duration::from_millis(2)), Some(b));
-    assert_eq!(table.get("b", 1, now + Duration::from_millis(2)), None);
+    table.insert(b_key, 2, b, now + Duration::from_millis(1));
+    table.insert(b_key, 3, c, now + Duration::from_millis(2));
+    assert_eq!(table.get(b_key, 2, now + Duration::from_millis(2)), Some(b));
+    assert_eq!(table.get(b_key, 1, now + Duration::from_millis(2)), None);
     assert_eq!(table.len(), 2);
 }
 
@@ -82,7 +84,12 @@ async fn connector_probes_backend_and_relays_backend_message_to_client() {
 
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let client_addr = client.local_addr().unwrap();
-    clients.insert("static/dev", 55, client_addr, Instant::now());
+    clients.insert(
+        clients.intern("static/dev"),
+        55,
+        client_addr,
+        Instant::now(),
+    );
 
     backend
         .send_to_client(handle.addr, 55, "CONNECTRESPONSE 1 v=0")
