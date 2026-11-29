@@ -547,4 +547,62 @@ mod tests {
         };
         assert!(refuses_self_reference(&configured, listen).await);
     }
+
+    #[tokio::test]
+    async fn a_removed_backend_loses_its_connector_and_its_route() {
+        // The removal half of `apply_outcome`. Nothing else in the suite
+        // drives it: the static provider never reconciles twice, and the
+        // Docker tests use a fake socket, so a backend leaving its provider
+        // was only covered at the registry level, never through the connector
+        // and index the router actually reads.
+        let config = Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            ..Config::default()
+        };
+        let app = App::build(config).expect("builds");
+        let shared = app.shared.clone();
+
+        let world = BackendSpec {
+            provider: "docker".to_string(),
+            id: "abc".to_string(),
+            name: "world".to_string(),
+            address: "127.0.0.1:9".to_string(),
+        };
+        let key = backend_key(&world);
+
+        let outcome = shared
+            .registry
+            .lock()
+            .expect("registry lock poisoned")
+            .reconcile("docker", vec![world.clone()], &shared.counters);
+        apply_outcome(&shared, &outcome).await;
+
+        assert!(
+            shared.connectors.read().await.contains_key(&key),
+            "the added world needs a connector"
+        );
+        // Pretend the connector answered and claimed a network id.
+        shared.index.write().await.insert(4242, key.clone());
+
+        let outcome = shared
+            .registry
+            .lock()
+            .expect("registry lock poisoned")
+            .reconcile("docker", Vec::new(), &shared.counters);
+        assert_eq!(outcome.removed.len(), 1, "the provider dropped the world");
+        apply_outcome(&shared, &outcome).await;
+
+        assert!(
+            !shared.connectors.read().await.contains_key(&key),
+            "a removed world must lose its connector"
+        );
+        assert!(
+            !shared.specs.read().await.contains_key(&key),
+            "a removed world must leave the status snapshot"
+        );
+        assert!(
+            !shared.index.read().await.contains_key(&4242),
+            "a client signal for a removed world must not route anywhere"
+        );
+    }
 }
