@@ -216,6 +216,13 @@ impl Config {
                     backend.address
                 );
             }
+            if static_backend_is_ipv6(backend) {
+                bail!(
+                    "static backend '{}' address '{}' is IPv6; the router is IPv4-only",
+                    backend.name,
+                    backend.address
+                );
+            }
         }
 
         Ok(())
@@ -283,6 +290,19 @@ fn static_backend_points_at_router(backend: &StaticBackend, listen: SocketAddr) 
     };
 
     port == listen.port() && (local_host(&host) || router_host(&host, listen))
+}
+
+/// True when a static entry names an IPv6 literal.
+///
+/// The router's sockets are IPv4-only, so such an entry can never be reached.
+/// Checked after [`static_backend_points_at_router`], so a bracketed loopback
+/// literal still reports that it points at the router.
+fn static_backend_is_ipv6(backend: &StaticBackend) -> bool {
+    let Ok((host, _)) = static_backend_target(backend) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
 /// Loopback, unspecified, and `localhost` all name the router's own host.

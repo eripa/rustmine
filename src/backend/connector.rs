@@ -139,14 +139,21 @@ pub async fn spawn_connector(
 }
 
 /// Parse `host:port`, resolving a hostname if needed.
+///
+/// The router's sockets and NetherNet LAN discovery are IPv4-only, so an
+/// IPv6 literal is rejected and a hostname must resolve to an IPv4 address.
 async fn resolve(address: &str) -> anyhow::Result<SocketAddr> {
-    if let Ok(addr) = address.parse() {
+    if let Ok(addr) = address.parse::<SocketAddr>() {
+        if !addr.ip().is_ipv4() {
+            anyhow::bail!("backend address {address} is not IPv4; the router is IPv4-only");
+        }
         return Ok(addr);
     }
-    tokio::net::lookup_host(address)
-        .await?
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("backend address {address} did not resolve"))
+
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host(address).await?.collect();
+    addrs.into_iter().find(SocketAddr::is_ipv4).ok_or_else(|| {
+        anyhow::anyhow!("backend address {address} has no IPv4 address; the router is IPv4-only")
+    })
 }
 
 struct Actor {
@@ -367,6 +374,13 @@ mod tests {
         // async resolver rather than std::net::ToSocketAddrs.
         let addr = resolve("localhost:7551").await.expect("localhost resolves");
         assert_eq!(addr.port(), 7551);
+    }
+
+    #[tokio::test]
+    async fn resolve_is_ipv4_only() {
+        assert!(resolve("[::1]:7551").await.is_err());
+        let addr = resolve("localhost:7551").await.expect("localhost resolves");
+        assert!(addr.is_ipv4(), "expected an IPv4 address, got {addr}");
     }
 
     #[test]

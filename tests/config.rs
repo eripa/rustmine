@@ -71,6 +71,13 @@ fn config_rejects_bracketed_ipv6_loopback_static_entry() {
 }
 
 #[test]
+fn config_rejects_an_ipv6_static_backend() {
+    let err =
+        Config::from_yaml("static:\n  - name: v6\n    address: \"[fd00::5]:7551\"\n").unwrap_err();
+    assert!(err.to_string().contains("IPv6"), "{err}");
+}
+
+#[test]
 fn config_rejects_zero_probe_interval() {
     let err = Config::from_yaml("probe_interval: 0s\n").unwrap_err();
     assert!(err.to_string().contains("probe_interval"), "{err}");
