@@ -22,6 +22,17 @@ pub struct DiscoveryConfig {
     pub rate_limit_burst: u32,
     /// Advertisement staleness bound; older backends are not advertised.
     pub unreachable_after: Duration,
+    /// Drop client datagrams from sources outside RFC 1918, loopback and
+    /// link-local.
+    pub lan_only: bool,
+}
+
+/// Whether `ip` is a LAN-local source: RFC 1918, loopback, or link-local.
+pub(crate) fn is_lan_source(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
 }
 
 /// Caller-side handle for the listener.
@@ -76,6 +87,10 @@ async fn serve(
             }
             received = socket.recv_from(&mut buf) => {
                 let Ok((len, src)) = received else { break };
+                if cfg.lan_only && !is_lan_source(src.ip()) {
+                    counters.dropped(DropReason::NonLanSource);
+                    continue;
+                }
                 let datagram = &buf[..len];
                 let now = Instant::now();
 
@@ -271,6 +286,18 @@ mod tests {
             "buckets grew to {}",
             limiter.buckets.len()
         );
+    }
+
+    #[test]
+    fn lan_source_predicate_accepts_private_and_rejects_public() {
+        assert!(is_lan_source("192.168.1.10".parse().unwrap()));
+        assert!(is_lan_source("10.0.0.1".parse().unwrap()));
+        assert!(is_lan_source("172.16.0.1".parse().unwrap()));
+        assert!(is_lan_source("169.254.1.1".parse().unwrap()));
+        assert!(is_lan_source("127.0.0.1".parse().unwrap()));
+        assert!(!is_lan_source("8.8.8.8".parse().unwrap()));
+        assert!(!is_lan_source("203.0.113.5".parse().unwrap()));
+        assert_eq!(DropReason::NonLanSource.as_str(), "non_lan_source");
     }
 
     #[test]

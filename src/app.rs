@@ -86,6 +86,7 @@ impl App {
                 rate_limit_per_sec: DISCOVERY_RATE_PER_SEC,
                 rate_limit_burst: DISCOVERY_BURST,
                 unreachable_after: config.unreachable_after,
+                lan_only: config.lan_only,
             },
             Arc::clone(&connectors),
             Arc::clone(&index),

@@ -36,6 +36,10 @@ pub struct Config {
     /// Client routing entry lifetime.
     #[serde(default = "default_client_ttl", with = "humantime_serde")]
     pub client_ttl: Duration,
+    /// Drop client datagrams from sources outside RFC 1918, loopback and
+    /// link-local addresses.
+    #[serde(default = "default_lan_only")]
+    pub lan_only: bool,
     /// Log output format.
     #[serde(default)]
     pub log_format: LogFormat,
@@ -123,6 +127,7 @@ impl Default for Config {
             probe_interval: default_probe_interval(),
             unreachable_after: default_unreachable_after(),
             client_ttl: default_client_ttl(),
+            lan_only: default_lan_only(),
             log_format: LogFormat::default(),
             docker: DockerConfig::default(),
             static_backends: Vec::new(),
@@ -280,6 +285,10 @@ fn default_unreachable_after() -> Duration {
 
 fn default_client_ttl() -> Duration {
     Duration::from_secs(300)
+}
+
+fn default_lan_only() -> bool {
+    true
 }
 
 fn default_docker_socket() -> PathBuf {

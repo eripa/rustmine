@@ -32,11 +32,14 @@ pub enum DropReason {
     /// A datagram could not be forwarded to its backend: the socket send or
     /// the connector channel failed.
     SendFailed,
+    /// A client datagram came from a source outside the LAN while `lan_only`
+    /// was set.
+    NonLanSource,
 }
 
 impl DropReason {
     /// Every reason, for registration and totals.
-    pub const ALL: [DropReason; 7] = [
+    pub const ALL: [DropReason; 8] = [
         DropReason::RateLimited,
         DropReason::UnknownNetworkId,
         DropReason::UnknownClient,
@@ -44,6 +47,7 @@ impl DropReason {
         DropReason::UnexpectedResponse,
         DropReason::Unparseable,
         DropReason::SendFailed,
+        DropReason::NonLanSource,
     ];
 
     /// The stable `reason` label value.
@@ -56,6 +60,7 @@ impl DropReason {
             DropReason::UnexpectedResponse => "unexpected_response",
             DropReason::Unparseable => "unparseable",
             DropReason::SendFailed => "send_failed",
+            DropReason::NonLanSource => "non_lan_source",
         }
     }
 }

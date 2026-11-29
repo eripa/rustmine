@@ -88,3 +88,10 @@ fn config_rejects_static_entry_without_a_port() {
         Config::from_yaml("static:\n  - name: dev\n    address: \"172.18.0.4\"\n").unwrap_err();
     assert!(err.to_string().contains("host:port"), "{err}");
 }
+
+#[test]
+fn config_defaults_to_lan_only() {
+    let cfg = Config::from_yaml("{}").unwrap();
+    assert!(cfg.lan_only);
+    assert!(!Config::from_yaml("lan_only: false\n").unwrap().lan_only);
+}

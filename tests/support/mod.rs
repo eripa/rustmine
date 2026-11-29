@@ -261,6 +261,7 @@ impl TestRouter {
                 rate_limit_per_sec: 20,
                 rate_limit_burst: 40,
                 unreachable_after: connector_cfg.unreachable_after,
+                lan_only: true,
             },
             Arc::clone(&connectors),
             Arc::clone(&index),
