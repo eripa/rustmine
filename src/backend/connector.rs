@@ -59,6 +59,8 @@ pub enum ConnectorCommand {
         datagram: Vec<u8>,
         /// Where the client sent it from.
         client_addr: SocketAddr,
+        /// The client's network ID, already read from the datagram.
+        sender_id: u64,
     },
     /// Send a cached datagram from this backend's socket.
     SendTo {
@@ -373,11 +375,11 @@ impl Actor {
             Some(ConnectorCommand::Forward {
                 datagram,
                 client_addr,
+                sender_id,
             }) => {
-                if let Ok(ParsedDatagram::Message { sender_id, .. }) = parse(&datagram)
-                    && self
-                        .clients
-                        .insert(&self.key, sender_id, client_addr, Instant::now())
+                if self
+                    .clients
+                    .insert(&self.key, sender_id, client_addr, Instant::now())
                 {
                     self.counters.client_id_conflicts.inc();
                     tracing::debug!(

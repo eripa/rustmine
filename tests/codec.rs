@@ -1,4 +1,6 @@
-use rustmine::nethernet::codec::{ParsedDatagram, encode_message, encode_request, parse};
+use rustmine::nethernet::codec::{
+    ParsedDatagram, encode_message, encode_request, message_signal, parse,
+};
 use rustmine::nethernet::message::{Signal, SignalKind};
 
 const REQUEST: &str = include_str!("fixtures/discovery_request.hex");
@@ -73,11 +75,13 @@ fn a_message_with_an_empty_payload_is_kept_as_opaque() {
         ParsedDatagram::Message {
             sender_id,
             recipient_id,
-            signal,
         } => {
             assert_eq!(sender_id, 7);
             assert_eq!(recipient_id, 0x22b8);
-            assert!(signal.is_none(), "an empty payload is not a signal");
+            assert!(
+                message_signal(&datagram).is_none(),
+                "an empty payload is not a signal"
+            );
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -90,16 +94,18 @@ fn parses_discovery_message() {
         ParsedDatagram::Message {
             sender_id,
             recipient_id,
-            signal: Some(signal),
         } => {
             assert_eq!(sender_id, 1);
             assert_eq!(recipient_id, 2);
-            assert_eq!(signal.kind, SignalKind::ConnectRequest);
-            assert_eq!(signal.connection_id, 42);
-            assert_eq!(signal.payload, "v=0");
         }
         other => panic!("unexpected {other:?}"),
     }
+
+    // Routing only needs the ids; the payload is decoded on demand.
+    let signal = message_signal(&datagram).expect("fixture carries a signal");
+    assert_eq!(signal.kind, SignalKind::ConnectRequest);
+    assert_eq!(signal.connection_id, 42);
+    assert_eq!(signal.payload, "v=0");
 }
 
 #[test]
@@ -114,16 +120,17 @@ fn message_roundtrip_preserves_multiline_payload() {
         ParsedDatagram::Message {
             sender_id,
             recipient_id,
-            signal: Some(got),
         } => {
             assert_eq!(sender_id, 9);
             assert_eq!(recipient_id, 10);
-            assert_eq!(got.kind, SignalKind::ConnectResponse);
-            assert_eq!(got.connection_id, 7);
-            assert!(got.payload.contains("a=candidate:"));
         }
         other => panic!("unexpected {other:?}"),
     }
+
+    let got = message_signal(&datagram).expect("round-tripped signal");
+    assert_eq!(got.kind, SignalKind::ConnectResponse);
+    assert_eq!(got.connection_id, 7);
+    assert!(got.payload.contains("a=candidate:"));
 }
 
 #[test]

@@ -254,6 +254,7 @@ async fn a_forward_to_an_unroutable_backend_counts_send_failed() {
             .send(ConnectorCommand::Forward {
                 datagram: vec![0u8; 48],
                 client_addr: "127.0.0.1:9".parse().unwrap(),
+                sender_id: 1,
             })
             .await
             .unwrap();

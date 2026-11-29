@@ -1,6 +1,8 @@
 mod support;
 
-use rustmine::nethernet::codec::{MAX_DATAGRAM, ParsedDatagram, encode_request, parse};
+use rustmine::nethernet::codec::{
+    MAX_DATAGRAM, ParsedDatagram, encode_request, message_signal, parse,
+};
 use rustmine::nethernet::message::SignalKind;
 use std::time::Duration;
 use support::{FakeBackend, FakeClient, TestRouter};
@@ -104,14 +106,14 @@ async fn signaling_sent_to_7551_is_routed_by_network_id() {
     let client = FakeClient::start().await;
     client.send_connect_request(router.addr, 1).await;
 
-    let (_, packet) = client.recv_datagram().await;
-    match packet {
+    let (_, raw) = client.recv_datagram().await;
+    match parse(&raw).expect("the helper returns a parsable datagram") {
         ParsedDatagram::Message {
             sender_id: 1,
             recipient_id,
-            signal: Some(signal),
         } => {
             assert_eq!(recipient_id, client.network_id());
+            let signal = message_signal(&raw).expect("the reply carries a signal");
             assert_eq!(signal.kind, SignalKind::ConnectResponse);
         }
         other => panic!("unexpected {other:?}"),
@@ -132,15 +134,15 @@ async fn signaling_sent_to_a_pongs_source_reaches_that_world() {
     // The primary design: signal to the port the pong came from, not to 7551.
     client.send_connect_request(*pong_source, 1).await;
 
-    let (from, packet) = client.recv_datagram().await;
+    let (from, raw) = client.recv_datagram().await;
     assert_eq!(from, *pong_source);
-    match packet {
+    match parse(&raw).expect("the helper returns a parsable datagram") {
         ParsedDatagram::Message {
             sender_id: 1,
             recipient_id,
-            signal: Some(signal),
         } => {
             assert_eq!(recipient_id, client.network_id());
+            let signal = message_signal(&raw).expect("the reply carries a signal");
             assert_eq!(signal.kind, SignalKind::ConnectResponse);
         }
         other => panic!("unexpected {other:?}"),

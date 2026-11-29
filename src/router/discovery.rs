@@ -142,8 +142,20 @@ async fn serve(
                         counters.discovery_requests.inc();
                         advertise(&connectors, cfg.unreachable_after, now, src, &counters).await;
                     }
-                    Ok(ParsedDatagram::Message { recipient_id, .. }) => {
-                        forward(&connectors, &index, recipient_id, datagram, src, &counters).await;
+                    Ok(ParsedDatagram::Message {
+                        sender_id,
+                        recipient_id,
+                    }) => {
+                        forward(
+                            &connectors,
+                            &index,
+                            sender_id,
+                            recipient_id,
+                            datagram,
+                            src,
+                            &counters,
+                        )
+                        .await;
                     }
                     Ok(ParsedDatagram::Response { .. }) => {
                         counters.dropped(DropReason::UnexpectedResponse);
@@ -205,6 +217,7 @@ async fn advertise(
 async fn forward(
     connectors: &Arc<RwLock<HashMap<String, ConnectorHandle>>>,
     index: &NetworkIndex,
+    sender_id: u64,
     recipient_id: u64,
     datagram: &[u8],
     client: SocketAddr,
@@ -228,6 +241,7 @@ async fn forward(
                 ConnectorCommand::Forward {
                     datagram: datagram.to_vec(),
                     client_addr: client,
+                    sender_id,
                 },
                 counters,
             );

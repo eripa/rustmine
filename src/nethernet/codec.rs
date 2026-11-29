@@ -38,10 +38,6 @@ pub enum ParsedDatagram {
         sender_id: u64,
         /// Destination network ID.
         recipient_id: u64,
-        /// The decoded signal, or `None` when the payload is empty or not a
-        /// signal this build understands. The router relays the datagram
-        /// verbatim either way; understanding it is only needed for logging.
-        signal: Option<Signal>,
     },
 }
 
@@ -67,6 +63,65 @@ pub enum CodecError {
 
 /// Parse a datagram into the fields router logic needs.
 pub fn parse(datagram: &[u8]) -> Result<ParsedDatagram, CodecError> {
+    with_packet(datagram, |packet| {
+        let kind = packet.u16()?;
+        let sender_id = packet.u64()?;
+        packet.skip(8)?;
+
+        match kind {
+            TYPE_REQUEST => Ok(ParsedDatagram::Request { sender_id }),
+            TYPE_RESPONSE => {
+                let data = packet.data_field()?;
+                let text =
+                    std::str::from_utf8(data).map_err(|_| CodecError::InvalidAdvertisement)?;
+                let advertisement =
+                    hex::decode(text).map_err(|_| CodecError::InvalidAdvertisement)?;
+                Ok(ParsedDatagram::Response {
+                    sender_id,
+                    advertisement,
+                })
+            }
+            // The router relays a signal verbatim, so routing stops at the
+            // recipient. Decoding the payload here would copy every SDP offer
+            // on the hot path for a value nothing reads.
+            TYPE_MESSAGE => Ok(ParsedDatagram::Message {
+                sender_id,
+                recipient_id: packet.u64()?,
+            }),
+            other => Err(CodecError::UnknownType(other)),
+        }
+    })
+}
+
+/// The signal carried by a signaling datagram, or `None` when it carries none.
+///
+/// [`parse`] deliberately leaves the payload alone; this is for the diagnostic
+/// probes, which are the only callers that care what it says.
+pub fn message_signal(datagram: &[u8]) -> Option<Signal> {
+    with_packet(datagram, |packet| {
+        let kind = packet.u16()?;
+        packet.u64()?; // sender
+        packet.skip(8)?; // reserved
+        if kind != TYPE_MESSAGE {
+            return Ok(None);
+        }
+        packet.u64()?; // recipient
+        let data = packet.data_field()?;
+        // Worlds answer a rejected offer with an empty payload.
+        Ok(std::str::from_utf8(data).ok().and_then(Signal::parse))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Open `datagram` and hand its inner packet body to `read`.
+///
+/// The plaintext is local to this call, so the reader borrows it here instead
+/// of returning a slice of it.
+fn with_packet<T>(
+    datagram: &[u8],
+    read: impl FnOnce(&mut Reader<'_>) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
     if datagram.len() > MAX_DATAGRAM {
         return Err(CodecError::TooLarge);
     }
@@ -80,36 +135,7 @@ pub fn parse(datagram: &[u8]) -> Result<ParsedDatagram, CodecError> {
     // reading past the plaintext.
     let inner = &rest[..declared.min(rest.len())];
 
-    let mut packet = Reader::new(inner);
-    let kind = packet.u16()?;
-    let sender_id = packet.u64()?;
-    packet.skip(8)?;
-
-    match kind {
-        TYPE_REQUEST => Ok(ParsedDatagram::Request { sender_id }),
-        TYPE_RESPONSE => {
-            let data = packet.data_field()?;
-            let text = std::str::from_utf8(data).map_err(|_| CodecError::InvalidAdvertisement)?;
-            let advertisement = hex::decode(text).map_err(|_| CodecError::InvalidAdvertisement)?;
-            Ok(ParsedDatagram::Response {
-                sender_id,
-                advertisement,
-            })
-        }
-        TYPE_MESSAGE => {
-            let recipient_id = packet.u64()?;
-            let data = packet.data_field()?;
-            // Worlds answer a rejected offer with an empty payload, and a relay
-            // must not lose messages it cannot read.
-            let signal = std::str::from_utf8(data).ok().and_then(Signal::parse);
-            Ok(ParsedDatagram::Message {
-                sender_id,
-                recipient_id,
-                signal,
-            })
-        }
-        other => Err(CodecError::UnknownType(other)),
-    }
+    read(&mut Reader::new(inner))
 }
 
 /// Build a discovery request.
