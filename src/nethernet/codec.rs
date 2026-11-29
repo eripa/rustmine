@@ -169,11 +169,16 @@ pub fn encode_message(
 
 /// Assemble `lu16 declared_len`, type, sender, reserved zeros, tail; then seal.
 ///
-/// Fails when the body does not fit the 16-bit length field, which is what a
-/// release build used to truncate silently.
+/// Fails when the sealed datagram would exceed the size [`parse`] accepts. That
+/// bound is tighter than the 16-bit length field and therefore implies it. A
+/// release build used to truncate the length field silently, and checking only
+/// the field still let an encoder build a body whose sealed form the codec
+/// refused to read back.
 fn encode_packet(kind: u16, sender_id: u64, tail: &[u8]) -> Result<Vec<u8>, CodecError> {
     let body_len = 2 + 8 + 8 + tail.len();
-    if body_len > usize::from(u16::MAX) {
+    // The plaintext is the length field plus the body; it has to seal into a
+    // datagram `open` will accept.
+    if body_len + 2 > crypto::MAX_SEALED_PLAINTEXT {
         return Err(CodecError::TooLarge);
     }
 
@@ -256,6 +261,28 @@ mod tests {
         };
 
         assert_eq!(encode_message(1, 2, &signal), Err(CodecError::TooLarge));
+    }
+
+    #[test]
+    fn every_encodable_advertisement_parses_back() {
+        // An advertisement of about 32_725 bytes used to encode into a
+        // datagram above MAX_OPEN_DATAGRAM: the encoder was willing to build
+        // something the codec then refused to read.
+        for len in 32_700..32_800 {
+            let Ok(datagram) = encode_response(1, &vec![0u8; len]) else {
+                continue;
+            };
+
+            assert!(
+                datagram.len() <= MAX_DATAGRAM,
+                "{len} advertisement bytes encoded to {} bytes",
+                datagram.len()
+            );
+            assert!(
+                parse(&datagram).is_ok(),
+                "{len} advertisement bytes encoded to a datagram parse rejects"
+            );
+        }
     }
 
     #[test]
