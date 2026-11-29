@@ -108,6 +108,12 @@ fn config_rejects_a_tiny_docker_interval() {
 }
 
 #[test]
+fn config_rejects_docker_port_zero() {
+    let err = Config::from_yaml("docker:\n  port: 0\n").unwrap_err();
+    assert!(err.to_string().contains("docker.port"), "{err}");
+}
+
+#[test]
 fn config_rejects_unreachable_after_shorter_than_probe_interval() {
     let err = Config::from_yaml("probe_interval: 5s\nunreachable_after: 1s\n").unwrap_err();
     assert!(err.to_string().contains("unreachable_after"), "{err}");

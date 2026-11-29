@@ -212,6 +212,9 @@ impl Config {
                 self.docker.interval
             );
         }
+        if self.docker.port == 0 {
+            bail!("docker.port must be greater than zero");
+        }
         if !(MIN_CLIENT_TTL..=MAX_CLIENT_TTL).contains(&self.client_ttl) {
             bail!(
                 "client_ttl must be between {MIN_CLIENT_TTL:?} and {MAX_CLIENT_TTL:?}, got {:?}",

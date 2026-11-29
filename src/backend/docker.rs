@@ -191,10 +191,14 @@ pub fn spec_from_inspect(
         return None;
     }
 
-    let port = labels
-        .get(&cfg.port_label)
-        .and_then(|value| value.parse::<u16>().ok())
-        .unwrap_or(cfg.port);
+    let Some(port) = label_port(labels, cfg) else {
+        tracing::warn!(
+            container = ?info.name,
+            label = %cfg.port_label,
+            "invalid or zero port label; skipping container"
+        );
+        return None;
+    };
 
     // A proxy in front of the container's own address may drop fragmented
     // datagrams, which a ~1.8 KB signaling offer always is. The host's published
@@ -234,6 +238,18 @@ pub fn spec_from_inspect(
         name,
         address,
     })
+}
+
+/// The port a container's traffic reaches, rejecting an unusable label.
+///
+/// An absent label falls back to `cfg.port`; a label that is present but not a
+/// non-zero `u16` yields `None`, so the caller skips the container rather than
+/// silently serving the default port the operator overrode.
+fn label_port(labels: &HashMap<String, String>, cfg: &DockerConfig) -> Option<u16> {
+    match labels.get(&cfg.port_label) {
+        None => Some(cfg.port),
+        Some(raw) => raw.parse::<u16>().ok().filter(|port| *port != 0),
+    }
 }
 
 /// The host address a container publishes `port`/udp on, if any.
