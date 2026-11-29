@@ -177,6 +177,14 @@ impl Config {
             );
         }
 
+        if let Some(address) = self.advertise_address
+            && !address.is_ipv4()
+        {
+            bail!(
+                "advertise_address must be IPv4, got {address} (NetherNet LAN discovery is IPv4 only)"
+            );
+        }
+
         if self.probe_interval.is_zero() {
             bail!("probe_interval must be greater than zero");
         }
@@ -210,6 +218,19 @@ impl Config {
             }
         }
 
+        Ok(())
+    }
+
+    /// Fail when `advertise_address` is not assigned to this host.
+    ///
+    /// `validate` is side-effect free and checks only the family. This probe
+    /// runs at startup, before connectors bind per-backend sockets.
+    pub fn check_local_advertise_address(&self) -> anyhow::Result<()> {
+        let Some(address) = self.advertise_address else {
+            return Ok(());
+        };
+        std::net::UdpSocket::bind(SocketAddr::new(address, 0))
+            .with_context(|| format!("advertise_address {address} is not assigned to this host"))?;
         Ok(())
     }
 

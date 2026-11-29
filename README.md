@@ -192,7 +192,7 @@ YAML with unknown keys rejected, so typos fail at startup.
 | `client_ttl` | `5m` | Client routing entry lifetime. |
 | `lan_only` | `true` | Reject discovery from sources outside RFC 1918, loopback and link-local. |
 | `log_format` | `json` | `json` or `pretty`. `RUSTMINE_LOG` sets the filter. |
-| `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). |
+| `advertise_address` | unset | Source IPv4 for per-backend sockets (multi-homed hosts). Must be an address assigned to this host; `run` fails otherwise. |
 | `docker.*` | see below | Docker label provider. |
 | `static[]` | empty | `{ name, address }` backends. |
 | `kubernetes.enabled` | `false` | Rejected with a clear error in v1. |

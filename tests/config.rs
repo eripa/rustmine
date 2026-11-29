@@ -115,3 +115,21 @@ fn disabling_lan_only_warns() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("lan_only"), "{warnings:?}");
 }
+
+#[test]
+fn advertise_address_must_be_ipv4() {
+    let err = Config::from_yaml("advertise_address: \"::1\"\n").unwrap_err();
+    assert!(err.to_string().contains("IPv4"), "{err}");
+}
+
+#[test]
+fn a_loopback_advertise_address_is_local() {
+    let cfg = Config::from_yaml("advertise_address: 127.0.0.1\n").unwrap();
+    cfg.check_local_advertise_address().unwrap();
+}
+
+#[test]
+fn an_unassigned_advertise_address_is_rejected() {
+    let cfg = Config::from_yaml("advertise_address: 198.51.100.7\n").unwrap();
+    assert!(cfg.check_local_advertise_address().is_err());
+}

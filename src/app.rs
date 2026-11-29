@@ -67,6 +67,7 @@ struct Shared {
 impl App {
     /// Bind the listeners and prepare providers.
     pub fn build(config: Config) -> anyhow::Result<App> {
+        config.check_local_advertise_address()?;
         let metrics = Arc::new(Metrics::new());
         let counters = metrics.counters();
         let clients = Arc::new(ClientTable::new(config.client_ttl, CLIENT_TABLE_CAPACITY));
