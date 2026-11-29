@@ -16,7 +16,10 @@ CMD ["run", "--config", "/config/rustmine.yaml"]
 # COPY steps run here, so a multi-arch build needs no emulation.
 FROM runtime-base AS prebuilt
 ARG TARGETARCH
-COPY dist/rustmine-linux-${TARGETARCH} /rustmine
+# upload-artifact/download-artifact do not preserve file modes, so the binary
+# arrives as 0644 and the image would die with EACCES on exec. Set the mode
+# explicitly rather than trusting what the context holds.
+COPY --chmod=0755 dist/rustmine-linux-${TARGETARCH} /rustmine
 
 # Local default (`docker build .`, `just docker`): build from source.
 FROM rust:1.100-bookworm AS builder
